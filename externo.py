@@ -3,6 +3,7 @@ import pandas as pd
 from sqlalchemy import create_engine
 import pm4py
 from pm4py.visualization.dfg import visualizer as dfg_visualizer
+import graphviz
 from scipy import stats
 import matplotlib.pyplot as plt
 import seaborn as sns
@@ -375,22 +376,24 @@ with tab2:
                 with st.spinner("Generando DFG..."):
                     df_hs = df_base[df_base['education'] == 'High school degree']
                     grafo_hs = generar_grafo_dfg(df_hs)
-                    if grafo_hs: st.graphviz_chart(grafo_hs.source)
-                    else: st.warning("No hay datos suficientes.")
+                    if grafo_hs: 
+                        # SOLUCIÓN PUNTO 3: Forzamos la imagen estática para evitar desvíos
+                        st.image(grafo_hs.pipe(format='png'), use_container_width=True)
+                    else: 
+                        st.warning("No hay datos suficientes.")
 
             with c2:
                 st.subheader("🏛️ University")
                 with st.spinner("Generando DFG..."):
                     df_uni = df_base[df_base['education'] == 'University degree']
                     grafo_uni = generar_grafo_dfg(df_uni)
-                    if grafo_uni: st.graphviz_chart(grafo_uni.source)
-                    else: st.warning("No hay datos suficientes.")
+                    if grafo_uni: 
+                        st.image(grafo_uni.pipe(format='png'), use_container_width=True)
+                    else: 
+                        st.warning("No hay datos suficientes.")
 
         elif modo_comparativa == "Proyecto de App Inventor":
-            # Extraemos los proyectos normalizados únicos y creamos columnas
             proyectos = sorted(df_base["project_name"].unique())
-            
-            # Mostramos un multiselect por si el usuario quiere ocultar alguno
             proyectos_sel = st.multiselect("Proyectos a visualizar:", proyectos, default=proyectos)
             
             if proyectos_sel:
@@ -401,9 +404,10 @@ with tab2:
                         with st.spinner(f"Generando {nombre_proyecto}..."):
                             df_proj = df_base[df_base['project_name'] == nombre_proyecto]
                             grafo_proj = generar_grafo_dfg(df_proj)
-                            if grafo_proj: st.graphviz_chart(grafo_proj.source)
-                            else: st.warning("No hay datos suficientes.")
-
+                            if grafo_proj: 
+                                st.image(grafo_proj.pipe(format='png'), use_container_width=True)
+                            else: 
+                                st.warning("No hay datos suficientes.")
 # ============================================================
 # TAB 3 - SOJOURN TIMES Y ESTADÍSTICA
 # ============================================================
