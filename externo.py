@@ -1,0 +1,584 @@
+import streamlit as st
+import pandas as pd
+from sqlalchemy import create_engine
+import pm4py
+from pm4py.visualization.dfg import visualizer as dfg_visualizer
+from scipy import stats
+import matplotlib.pyplot as plt
+import seaborn as sns
+import json
+import os
+from datetime import datetime
+
+# ============================================================
+# CONFIGURACIÓN E INICIO
+# ============================================================
+st.set_page_config(
+    page_title="TFM | Analítica MIT App Inventor",
+    page_icon="🎓",
+    layout="wide",
+    initial_sidebar_state="expanded"
+)
+
+with st.sidebar:
+    # Si tienes el logo de la UCA guardado, puedes cambiar la URL por "logo_uca.png"
+    st.image("logo.jpg", use_container_width=True)
+    st.title("⚙️ EPM Dashboard")
+    st.markdown("---")
+    st.markdown("Autor: Diego Gómez Ramírez")
+    st.markdown("Máster en Investigación en Ingeniería de Sistemas y de la Computación")
+    st.markdown("Tutores: Juan Antonio Caballero y Rubén Baena")
+    st.markdown("---")
+    st.info("💡 Objetivo: Análisis del comportamiento de usuarios en MIT App Inventor mediante técnicas de Educational Process Mining.")
+
+    st.markdown("---")
+    # PUNTO 1: INTERRUPTOR PARA NEONDB
+    st.subheader("Opciones de Base de Datos")
+    usar_bd_real = st.checkbox(
+        "🌐 Forzar conexión a PostgreSQL (Neon)", 
+        value=False, 
+        help="Desactívalo para usar el guardado local ultra-rápido y evitar consultas redundantes."
+    )
+
+@st.cache_resource
+def init_connection():
+    URI = (
+        "postgresql://neondb_owner:npg_Ovsjdyw9xr3e@"
+        "ep-silent-meadow-anssrw12.c-6.us-east-1.aws.neon.tech/"
+        "neondb?sslmode=require"
+    )
+    return create_engine(URI)
+
+engine = init_connection()
+
+st.title("Análisis del Comportamiento en MIT App Inventor mediante Process Mining")
+
+tab1, tab2, tab3, tab4 = st.tabs([
+    "📥 1. Ingesta y Limpieza", 
+    "🕸️ 2. Descubrimiento (DFG)", 
+    "⏱️ 3. Rendimiento y Cuellos de Botella",
+    "📊 4. Visualizaciones"
+])
+
+# ============================================================
+# FUNCIONES DE CARGA Y GUARDADO TEMPORAL (PUNTO 1)
+# ============================================================
+@st.cache_data
+def cargar_datos_neondb(conectar_bd):
+    archivo_backup = "backup_temporal_xapi.csv"
+    df = pd.DataFrame()
+    
+    if conectar_bd:
+        try:
+            st.info("Conectando a la base de datos PostgreSQL en Neon...")
+            query = """
+                SELECT a.time AS timestamp, a.name AS verb,
+                       a.workspace AS workspace_raw,
+                       u.iduser AS original_actor_id, u.education,
+                       e.type AS object_type,
+                       p.name AS project_raw
+                FROM action a
+                JOIN "user" u ON a.user_iduser = u.iduser
+                JOIN element e ON a.element_idelement = e.idelement
+                JOIN screen s ON e.screen_idscreen = s.idscreen
+                JOIN project p ON s.project_idproject = p.idproject
+            """
+            df = pd.read_sql(query, engine)
+            df = df.loc[:, ~df.columns.duplicated()].copy()
+            
+            # EL GUARDADO TEMPORAL: Hace una copia exacta en local
+            df.to_csv(archivo_backup, index=False)
+            st.success("✅ Conexión exitosa. Base de datos descargada y guardado temporal actualizado.")
+            
+        except Exception as e:
+            # SI FALLA LA CONEXIÓN
+            st.error(f"❌ Error al conectar con Neon. Rescatando el último guardado temporal...")
+            if os.path.exists(archivo_backup):
+                df = pd.read_csv(archivo_backup)
+            else:
+                st.error("Error crítico: No hay conexión y tampoco existe un backup local.")
+    else:
+        # LECTURA LOCAL RÁPIDA
+        if os.path.exists(archivo_backup):
+            df = pd.read_csv(archivo_backup)
+            fecha_mod = datetime.fromtimestamp(os.path.getmtime(archivo_backup)).strftime('%d/%m/%Y %H:%M')
+            st.toast(f"⚡ Cargando datos locales instantáneos (Último guardado: {fecha_mod})")
+        else:
+            st.warning("No se encontró backup local. Forzando conexión a la BD por primera vez...")
+            return cargar_datos_neondb(conectar_bd=True)
+            
+    return df
+
+# ============================================================
+# TAB 1 - INGESTA Y PREPROCESADO
+# ============================================================
+with tab1:
+    st.header("Módulo 1: Ingesta, Limpieza y Estructuración")
+    st.info(
+        "RF-PRE-01 a RF-PRE-04: ingesta, anonimización, filtrado "
+        "de ruido, agrupamiento de sesiones y segmentación."
+    )
+
+    fuente_datos = st.radio(
+        "Selecciona la fuente de datos:",
+        ("Base de datos MIT App Inventor (NeonDB)", "Cargar archivo externo (xAPI)"),
+        horizontal=True
+    )
+    
+    st.divider()
+    df_raw = pd.DataFrame()
+
+    try:
+        # BIFURCACIÓN A: CONEXIÓN A NEONDB CON BACKUP
+        if fuente_datos == "Base de datos MIT App Inventor (NeonDB)":
+            df_raw = cargar_datos_neondb(conectar_bd=usar_bd_real)
+            
+            if not df_raw.empty:
+                df_raw["Case ID"] = "USR_" + df_raw["original_actor_id"].astype(str).str.zfill(2)
+                df_raw["Activity"] = ("[" + df_raw["object_type"].astype(str) + "] " + df_raw["verb"].astype(str)).str.strip()
+                df_raw["workspace_raw"] = df_raw["workspace_raw"].astype(str).str.strip()
+                
+                def normalizar_proyecto(nombre):
+                    nombre = str(nombre).lower().strip()
+                    if any(palabra in nombre for palabra in ["hola", "hello", "primer", "1", "app"]):
+                        return "P1: Hola Mundo"
+                    elif "latigo" in nombre or "látigo" in nombre:
+                        return "P2: El Látigo"
+                    else:
+                        return "P3: Tercer Proyecto"
+                        
+                df_raw["project_name"] = df_raw["project_raw"].apply(normalizar_proyecto)
+
+        # BIFURCACIÓN B: CARGA DE ARCHIVO EXTERNO xAPI
+        else:
+            archivo_subido = st.file_uploader("Sube tu archivo de sentencias xAPI (.json)", type=["json"])
+            if archivo_subido is not None:
+                with st.spinner("Estandarizando registros xAPI..."):
+                    data = json.load(archivo_subido)
+                    df_xapi = pd.json_normalize(data)
+                    
+                    case_id = df_xapi.get('actor.name', df_xapi.get('actor.mbox', 'Usuario_XAPI'))
+                    verb = df_xapi.get('verb.display.en-US', df_xapi.get('verb.id', 'Acción'))
+                    obj = df_xapi.get('object.definition.name.en-US', df_xapi.get('object.id', 'Objeto'))
+                    
+                    df_raw["Case ID"] = case_id.astype(str)
+                    df_raw["Activity"] = ("[" + obj.astype(str) + "] " + verb.astype(str)).str.strip()
+                    df_raw["timestamp"] = df_xapi.get("timestamp")
+                    
+                    df_raw["workspace_raw"] = "LRS_Externo"
+                    df_raw["project_name"] = "Dataset_xAPI_Test"
+                    df_raw["education"] = "University degree" 
+                    df_raw["original_actor_id"] = df_raw["Case ID"]
+
+        # --- PIPELINE COMÚN DE LIMPIEZA (Se ejecuta si hay datos) ---
+        if not df_raw.empty:
+            with st.spinner("Aplicando limpieza y segmentación global..."):
+                
+                try:
+                    df_raw["timestamp"] = pd.to_datetime(df_raw["timestamp"], unit="ms")
+                except (ValueError, TypeError):
+                    df_raw["timestamp"] = pd.to_datetime(df_raw["timestamp"], errors="coerce")
+
+                df_raw = df_raw.dropna(subset=["timestamp"])
+                df_raw = df_raw.sort_values(["Case ID", "timestamp"]).reset_index(drop=True)
+
+                total_crudo = len(df_raw)
+
+                # Filtrado de ruido
+                df_raw["time_diff_sec"] = df_raw.groupby("Case ID")["timestamp"].diff().dt.total_seconds()
+                actividad_anterior = df_raw.groupby("Case ID")["Activity"].shift(1)
+                es_ruido = ((df_raw["Activity"] == actividad_anterior) & (df_raw["time_diff_sec"] <= 1))
+
+                df_clean = df_raw[~es_ruido].copy()
+                df_clean.drop(columns="time_diff_sec", inplace=True)
+                ruido_eliminado = total_crudo - len(df_clean)
+
+                # Sesiones
+                df_clean["time_diff_sec"] = df_clean.groupby("Case ID")["timestamp"].diff().dt.total_seconds()
+                nueva_sesion = ((df_clean["time_diff_sec"] > 1800) | df_clean["time_diff_sec"].isna())
+                df_clean["session_num"] = nueva_sesion.groupby(df_clean["Case ID"]).cumsum()
+                df_clean["Case ID"] = df_clean["Case ID"] + "_S" + df_clean["session_num"].astype(str)
+
+                total_limpio = len(df_clean)
+                total_sesiones = df_clean["Case ID"].nunique()
+                total_usuarios = df_clean["original_actor_id"].nunique()
+
+                st.success("Pipeline de preprocesamiento ejecutado correctamente.")
+
+                # --- MÉTRICAS GLOBALES ---
+                c1, c2, c3, c4, c5 = st.columns(5)
+                c1.metric("Trazas en crudo", total_crudo)
+                # PUNTO 2 APLICADO: Arreglo del "-0"
+                c2.metric("Ruido filtrado (1s)", f"-{ruido_eliminado}" if ruido_eliminado > 0 else "0")
+                c3.metric("Eventos útiles", total_limpio)
+                c4.metric("Usuarios únicos", total_usuarios)
+                c5.metric("Sesiones (Casos)", total_sesiones)
+
+                # --- SEGMENTACIÓN ESPACIOS DE TRABAJO ---
+                st.divider()
+                st.subheader("Segmentación de Trazas (RF-PRE-04)")
+
+                df_clean["Workspace"] = df_clean["workspace_raw"].astype(str).str.strip()
+                df_designer = df_clean[df_clean["Workspace"].str.contains("Designer", case=False, na=False)].copy()
+                df_blocks = df_clean[df_clean["Workspace"].str.contains("Block", case=False, na=False)].copy()
+
+                c1, c2 = st.columns(2)
+                c1.metric("📐 Espacio: Designer", f"{len(df_designer)} eventos", f"{df_designer['Case ID'].nunique()} sesiones")
+                c2.metric("🧩 Espacio: Blocks", f"{len(df_blocks)} eventos", f"{df_blocks['Case ID'].nunique()} sesiones")
+
+                # --- MÉTRICAS DE PROYECTOS ---
+                st.divider()
+                st.subheader("Distribución por Proyectos")
+                proyectos_counts = df_clean.groupby("project_name").agg(
+                    Eventos=("Activity", "count"),
+                    Sesiones=("Case ID", "nunique")
+                ).reset_index()
+                
+                cols_proj = st.columns(len(proyectos_counts))
+                for i, row in proyectos_counts.iterrows():
+                    cols_proj[i].metric(f"📁 {row['project_name']}", f"{row['Eventos']} eventos", f"{row['Sesiones']} sesiones")
+
+                # --- COHORTES ---
+                st.divider()
+                st.subheader("Distribución por Nivel Educativo")
+                df_clean["education"] = df_clean["education"].astype(str).str.strip()
+
+                df_high_school = df_clean[df_clean["education"] == "High school degree"].copy()
+                df_university = df_clean[df_clean["education"] == "University degree"].copy()
+                df_other_education = df_clean[~df_clean["education"].isin(["High school degree", "University degree"])].copy()
+
+                hs_sesiones = df_high_school["Case ID"].nunique()
+                uni_sesiones = df_university["Case ID"].nunique()
+                other_sesiones = df_other_education["Case ID"].nunique()
+
+                c1, c2, c3 = st.columns(3)
+                c1.metric("🎓 High School", f"{len(df_high_school)} eventos", f"{hs_sesiones} sesiones")
+                c2.metric("🏛️ University", f"{len(df_university)} eventos", f"{uni_sesiones} sesiones")
+                c3.metric("📚 Otras", f"{len(df_other_education)} eventos", f"{other_sesiones} sesiones")
+
+                # Guardamos los df en session state para el resto de pestañas
+                st.session_state["df_clean"] = df_clean
+                st.session_state["df_designer"] = df_designer
+                st.session_state["df_blocks"] = df_blocks
+                st.session_state["df_high_school"] = df_high_school
+                st.session_state["df_university"] = df_university
+                st.session_state["df_other_education"] = df_other_education
+
+    except Exception as e:
+        st.error(f"Error crítico en el pipeline de datos: {e}")
+
+# ============================================================
+# TAB 2 - DFG (Process Mining)
+# ============================================================
+with tab2:
+    st.header("Módulo 2: Descubrimiento de Procesos (DFG)")
+
+    if "df_clean" not in st.session_state:
+        st.warning("⚠️ Debes completar la ingesta de datos en la Pestaña 1.")
+    else:
+        st.info("Generación de Directly-Follows Graphs mediante PM4Py.")
+
+        st.sidebar.markdown("---")
+        st.sidebar.subheader("Filtros de Minería")
+
+        # Sliders visuales del 0 al 100 con el símbolo %
+        slider_acts_val = st.sidebar.slider("Frecuencia mínima de Actividades", 0, 100, 20, 5, format="%d%%")
+        slider_paths_val = st.sidebar.slider("Frecuencia mínima de Transiciones", 0, 100, 20, 5, format="%d%%")
+        
+        # Conversión interna a decimal (0.0 a 1.0) para que PM4Py no dé error al filtrar
+        slider_acts = slider_acts_val / 100.0
+        slider_paths = slider_paths_val / 100.0
+        
+        tipo_grafo = st.sidebar.radio(
+            "Métrica del Grafo", 
+            ["Frecuencias (Volumen)", "Rendimiento (Tiempos medios)", "Rendimiento (Tiempo total acumulado)"]
+        )
+
+        # --- NUEVO: Selector Maestro de Comparativa ---
+        st.sidebar.markdown("---")
+        st.sidebar.subheader("Modo de Análisis")
+        modo_comparativa = st.sidebar.selectbox(
+            "Agrupar y comparar por:",
+            ["Cohorte (High School vs University)", "Proyecto de App Inventor"]
+        )
+
+        def generar_grafo_dfg(df_log):
+            if df_log.empty:
+                return None
+            df_log = df_log[["Case ID", "Activity", "timestamp"]].copy()
+            df_log = pm4py.format_dataframe(df_log, case_id="Case ID", activity_key="Activity", timestamp_key="timestamp")
+
+            dfg_freq, start_freq, end_freq = pm4py.discover_dfg(df_log)
+            
+            if tipo_grafo == "Frecuencias (Volumen)":
+                dfg_valores, start_valores, end_valores = dfg_freq, start_freq, end_freq
+                variante_vis = dfg_visualizer.Variants.FREQUENCY
+            else:
+                dfg_perf, start_perf, end_perf = pm4py.discover_performance_dfg(df_log)
+                variante_vis = dfg_visualizer.Variants.PERFORMANCE
+                
+                if tipo_grafo == "Rendimiento (Tiempos medios)":
+                    dfg_valores, start_valores, end_valores = dfg_perf, start_perf, end_perf
+                else: 
+                    def extraer_media(valor):
+                        return valor.get('mean', 0) if isinstance(valor, dict) else valor
+
+                    dfg_valores = {k: extraer_media(dfg_perf.get(k, 0)) * dfg_freq.get(k, 0) for k in dfg_freq.keys()}
+                    start_valores = {k: extraer_media(start_perf.get(k, 0)) * start_freq.get(k, 0) for k in start_freq.keys()}
+                    end_valores = {k: extraer_media(end_perf.get(k, 0)) * end_freq.get(k, 0) for k in end_freq.keys()}
+
+            if not dfg_freq:
+                return None
+
+            actividad_freq = {}
+            for (a, b), freq in dfg_freq.items():
+                actividad_freq[a] = actividad_freq.get(a, 0) + freq
+                actividad_freq[b] = actividad_freq.get(b, 0) + freq
+
+            max_act = max(actividad_freq.values()) if actividad_freq else 0
+            umbral_act = max_act * slider_acts
+            actividades_validas = {a for a, f in actividad_freq.items() if f >= umbral_act}
+
+            max_path = max(dfg_freq.values()) if dfg_freq else 0
+            umbral_path = max_path * slider_paths
+
+            dfg_filtrado = {
+                (a, b): dfg_valores.get((a, b), 0)
+                for (a, b), f in dfg_freq.items()
+                if a in actividades_validas and b in actividades_validas and f >= umbral_path
+            }
+
+            if not dfg_filtrado:
+                return None
+
+            nodos_supervivientes = set([arco[0] for arco in dfg_filtrado.keys()] + [arco[1] for arco in dfg_filtrado.keys()])
+            start_filtrado = {a: start_valores.get(a, 0) for a in start_freq if a in nodos_supervivientes}
+            end_filtrado = {a: end_valores.get(a, 0) for a in end_freq if a in nodos_supervivientes}
+
+            return dfg_visualizer.apply(
+                dfg_filtrado,
+                parameters={
+                    variante_vis.value.Parameters.FORMAT: "png",
+                    variante_vis.value.Parameters.START_ACTIVITIES: start_filtrado,
+                    variante_vis.value.Parameters.END_ACTIVITIES: end_filtrado
+                },
+                variant=variante_vis
+            )
+
+        # --- LÓGICA DE RENDERIZADO DINÁMICO SEGÚN LA SELECCIÓN ---
+        df_base = st.session_state["df_clean"]
+
+        if modo_comparativa == "Cohorte (High School vs University)":
+            c1, c2 = st.columns(2)
+            with c1:
+                st.subheader("🎓 High School")
+                with st.spinner("Generando DFG..."):
+                    df_hs = df_base[df_base['education'] == 'High school degree']
+                    grafo_hs = generar_grafo_dfg(df_hs)
+                    if grafo_hs: st.graphviz_chart(grafo_hs.source)
+                    else: st.warning("No hay datos suficientes.")
+
+            with c2:
+                st.subheader("🏛️ University")
+                with st.spinner("Generando DFG..."):
+                    df_uni = df_base[df_base['education'] == 'University degree']
+                    grafo_uni = generar_grafo_dfg(df_uni)
+                    if grafo_uni: st.graphviz_chart(grafo_uni.source)
+                    else: st.warning("No hay datos suficientes.")
+
+        elif modo_comparativa == "Proyecto de App Inventor":
+            # Extraemos los proyectos normalizados únicos y creamos columnas
+            proyectos = sorted(df_base["project_name"].unique())
+            
+            # Mostramos un multiselect por si el usuario quiere ocultar alguno
+            proyectos_sel = st.multiselect("Proyectos a visualizar:", proyectos, default=proyectos)
+            
+            if proyectos_sel:
+                columnas = st.columns(len(proyectos_sel))
+                for i, nombre_proyecto in enumerate(proyectos_sel):
+                    with columnas[i]:
+                        st.subheader(f"📁 {nombre_proyecto}")
+                        with st.spinner(f"Generando {nombre_proyecto}..."):
+                            df_proj = df_base[df_base['project_name'] == nombre_proyecto]
+                            grafo_proj = generar_grafo_dfg(df_proj)
+                            if grafo_proj: st.graphviz_chart(grafo_proj.source)
+                            else: st.warning("No hay datos suficientes.")
+
+# ============================================================
+# TAB 3 - SOJOURN TIMES Y ESTADÍSTICA
+# ============================================================
+
+with tab3:
+    st.header("Módulo 3: Análisis de Rendimiento y Estadística")
+    
+    if "df_clean" not in st.session_state:
+        st.warning("⚠️ Debes completar la ingesta de datos en la Pestaña 1.")
+    else:
+        st.info("Cálculo de Sojourn Times y validación de hipótesis (SciPy).")
+        
+        # 1. Recuperamos datos y calculamos Sojourn Times
+        df_stats = st.session_state["df_clean"].copy()
+        df_stats['Sojourn_Time_sec'] = df_stats.groupby('Case ID')['timestamp'].diff(-1).dt.total_seconds().abs()
+        df_stats = df_stats.dropna(subset=['Sojourn_Time_sec'])
+        df_stats = df_stats[df_stats['Sojourn_Time_sec'] < 900] # Filtro de pausas > 15 min
+
+        # --- NUEVO: PUNTO 5 - LEADERBOARD DE CUELLOS DE BOTELLA ---
+        st.subheader("1. Leaderboard: Top 5 Cuellos de Botella (Transiciones Lentas)")
+        st.write("Identificación exacta de las 'flechas rojas' del grafo. Muestra dónde se atascan más los usuarios.")
+        
+        # Calculamos cuál fue la actividad siguiente para nombrar la transición
+        df_stats['Next_Activity'] = df_stats.groupby('Case ID')['Activity'].shift(-1)
+        df_stats_trans = df_stats.dropna(subset=['Next_Activity']).copy()
+        df_stats_trans['Transición'] = df_stats_trans['Activity'] + " ➔ " + df_stats_trans['Next_Activity']
+
+        # Agrupamos por transición, calculamos tiempo medio y número de veces que ocurrió
+        leaderboard = df_stats_trans.groupby('Transición').agg(
+            Tiempo_Medio_seg=('Sojourn_Time_sec', 'mean'),
+            Frecuencia=('Sojourn_Time_sec', 'count')
+        ).reset_index()
+
+        # Filtramos ruido: exigimos que la transición haya ocurrido al menos 5 veces en todo el dataset
+        leaderboard = leaderboard[leaderboard['Frecuencia'] >= 5]
+        
+        # Ordenamos de mayor a menor tiempo y sacamos el Top 5
+        leaderboard = leaderboard.sort_values(by='Tiempo_Medio_seg', ascending=False).head(5)
+        
+        # Formateamos para que quede bonito en pantalla
+        leaderboard['Tiempo Medio'] = leaderboard['Tiempo_Medio_seg'].apply(lambda x: f"{x:.2f} s")
+        
+        # Reordenamos columnas para la visualización final
+        leaderboard_display = leaderboard[['Transición', 'Tiempo Medio', 'Frecuencia']].reset_index(drop=True)
+        leaderboard_display.index = leaderboard_display.index + 1 # Para que el ranking empiece en 1
+        
+        # Mostramos la tabla ocupando el ancho disponible
+        st.dataframe(leaderboard_display, use_container_width=True)
+
+        st.divider()
+
+        # --- CONTRASTE ESTADÍSTICO (Lo que ya tenías) ---
+        st.subheader("2. Análisis Estadístico y Contraste de Hipótesis")
+        
+        variable_contraste = st.selectbox(
+            "Selecciona la dimensión de análisis para el contraste:",
+            ("Cohorte Formativa (High School vs University)", "Espacio de Trabajo (Designer vs Blocks)")
+        )
+        
+        if variable_contraste == "Cohorte Formativa (High School vs University)":
+            grupo_A = df_stats[df_stats['education'] == 'High school degree']['Sojourn_Time_sec']
+            grupo_B = df_stats[df_stats['education'] == 'University degree']['Sojourn_Time_sec']
+            label_A, label_B = "High School", "University"
+        else:
+            grupo_A = df_stats[df_stats['Workspace'].str.contains('Designer', case=False, na=False)]['Sojourn_Time_sec']
+            grupo_B = df_stats[df_stats['Workspace'].str.contains('Block', case=False, na=False)]['Sojourn_Time_sec']
+            label_A, label_B = "Designer", "Blocks"
+            
+        col_st1, col_st2 = st.columns(2)
+        col_st1.metric(f"Mediana tiempo ({label_A})", f"{grupo_A.median():.2f} s")
+        col_st2.metric(f"Mediana tiempo ({label_B})", f"{grupo_B.median():.2f} s")
+        
+        if len(grupo_A) > 10 and len(grupo_B) > 10:
+            with st.spinner("Calculando test estadísticos..."):
+                stat_shapiro_A, p_shapiro_A = stats.shapiro(grupo_A.sample(min(len(grupo_A), 5000)))
+                stat_shapiro_B, p_shapiro_B = stats.shapiro(grupo_B.sample(min(len(grupo_B), 5000)))
+                
+                is_normal = (p_shapiro_A > 0.05) and (p_shapiro_B > 0.05)
+                
+                if is_normal:
+                    test_name = "T-Student (Paramétrico)"
+                    stat_test, p_test = stats.ttest_ind(grupo_A, grupo_B, equal_var=False)
+                else:
+                    test_name = "Mann-Whitney U (No Paramétrico)"
+                    stat_test, p_test = stats.mannwhitneyu(grupo_A, grupo_B, alternative='two-sided')
+                
+                st.markdown(f"**Verificación de Supuestos (Shapiro-Wilk):** Los datos **{'SÍ' if is_normal else 'NO'}** siguen una distribución normal.")
+                st.markdown(f"**Prueba Seleccionada:** {test_name}")
+                st.markdown(f"**P-Valor resultante:** `{p_test:.5f}`")
+                
+                if p_test < 0.05:
+                    st.success(f"**Conclusión (α=0.05):** Se RECHAZA la Hipótesis Nula. Existen diferencias **estadísticamente significativas** en los tiempos de permanencia entre '{label_A}' y '{label_B}'.")
+                else:
+                    st.info(f"**Conclusión (α=0.05):** Se MANTIENE la Hipótesis Nula. **No** hay diferencias estadísticas significativas en los tiempos de permanencia entre '{label_A}' y '{label_B}'.")
+        else:
+            st.warning("No hay suficientes datos para ejecutar los test estadísticos.")
+
+# ============================================================
+# TAB 4 - VISUALIZACIONES PARA LA MEMORIA
+# ============================================================
+
+with tab4:
+    st.header("Módulo 4: Exportación de Gráficos (TFM)")
+    st.info("Gráficos con formato académico. Haz clic derecho sobre ellos y selecciona 'Guardar imagen como...' para insertarlos en tu memoria.")
+    
+    if "df_clean" not in st.session_state:
+        st.warning("⚠️ Debes completar la ingesta de datos en la Pestaña 1.")
+    else:
+        sns.set_theme(style="whitegrid", context="paper")
+        
+        df_vis = st.session_state['df_clean'].copy()
+        df_vis['Sojourn_Time_sec'] = df_vis.groupby('Case ID')['timestamp'].diff(-1).dt.total_seconds().abs()
+        df_vis_time = df_vis[df_vis['Sojourn_Time_sec'] < 900].copy()
+        
+        col_v1, col_v2 = st.columns(2)
+        
+        with col_v1:
+            st.subheader("1. Esfuerzo Cognitivo (Boxplot)")
+            st.write("Justificación visual del Test Mann-Whitney (Designer vs Blocks)")
+            
+            fig1, ax1 = plt.subplots(figsize=(6, 5))
+            df_ws = df_vis_time[df_vis_time['Workspace'].str.contains('Designer|Block', case=False, na=False)].copy()
+            df_ws['Workspace_Norm'] = df_ws['Workspace'].apply(lambda x: 'Designer' if 'designer' in str(x).lower() else 'Blocks')
+            
+            sns.boxplot(data=df_ws, x='Workspace_Norm', y='Sojourn_Time_sec', ax=ax1, palette="Set2")
+            ax1.set_title("Distribución de Tiempos de Permanencia (Sojourn Times)")
+            ax1.set_ylabel("Segundos")
+            ax1.set_xlabel("Entorno de Trabajo")
+            ax1.set_ylim(0, 100) 
+            st.pyplot(fig1)
+            
+        with col_v2:
+            st.subheader("2. Distribución de la Muestra")
+            st.write("Volumen de eventos analizados por cohorte")
+            
+            fig2, ax2 = plt.subplots(figsize=(6, 5))
+            df_cohort = df_vis[df_vis['education'].isin(['High school degree', 'University degree'])]
+            sns.countplot(data=df_cohort, x='education', ax=ax2, palette="Pastel1")
+            ax2.set_title("Volumen de Interacciones por Nivel Educativo")
+            ax2.set_ylabel("Número de Eventos")
+            ax2.set_xlabel("Cohorte")
+            st.pyplot(fig2)
+            
+        st.divider()
+        
+        st.subheader("3. Top 10 Actividades Más Frecuentes")
+        st.write("Visión general del comportamiento en la plataforma (Global)")
+        
+        fig3, ax3 = plt.subplots(figsize=(10, 5))
+        top_acts = df_vis['Activity'].value_counts().nlargest(10).reset_index()
+        top_acts.columns = ['Activity', 'Count']
+        
+        sns.barplot(data=top_acts, y='Activity', x='Count', ax=ax3, palette="viridis")
+        ax3.set_title("Top 10 Actividades en MIT App Inventor")
+        ax3.set_xlabel("Frecuencia Absoluta (Eventos)")
+        ax3.set_ylabel("Actividad [Tipo de Elemento] Acción")
+        
+        st.pyplot(fig3)
+        st.divider()
+        
+        st.subheader("4. Distribución del Esfuerzo (Designer vs Blocks)")
+        st.write("Proporción del volumen de interacciones según el entorno")
+        
+        fig4, ax4 = plt.subplots(figsize=(4, 4)) 
+        
+        df_pie = df_vis[df_vis['Workspace'].str.contains('Designer|Block', case=False, na=False)].copy()
+        df_pie['Workspace_Norm'] = df_pie['Workspace'].apply(lambda x: 'Designer' if 'designer' in str(x).lower() else 'Blocks')
+        
+        workspace_counts = df_pie['Workspace_Norm'].value_counts()
+        colores_pastel = sns.color_palette("Set2")[0:2]
+        
+        ax4.pie(workspace_counts, labels=workspace_counts.index, autopct='%1.2f%%', 
+                startangle=90, colors=colores_pastel, 
+                wedgeprops={'edgecolor': 'white', 'linewidth': 1.5},
+                textprops={'fontsize': 10}) 
+        
+        ax4.set_title("Proporción de Eventos", fontsize=12)
+        st.pyplot(fig4, use_container_width=False)
