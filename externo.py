@@ -132,6 +132,8 @@ with tab1:
     try:
         # BIFURCACIÓN A: CONEXIÓN A NEONDB CON BACKUP
         if fuente_datos == "Base de datos MIT App Inventor (NeonDB)":
+            st.session_state["modo_generico"] = False  # <--- AQUÍ ESTÁ LA MAGIA
+            
             df_raw = cargar_datos_neondb(conectar_bd=usar_bd_real)
             
             if not df_raw.empty:
@@ -150,26 +152,59 @@ with tab1:
                         
                 df_raw["project_name"] = df_raw["project_raw"].apply(normalizar_proyecto)
 
-        # BIFURCACIÓN B: CARGA DE ARCHIVO EXTERNO xAPI
+
+        
+        # BIFURCACIÓN B: CARGA DE ARCHIVO EXTERNO (EL WIZARD)
         else:
-            archivo_subido = st.file_uploader("Sube tu archivo de sentencias xAPI (.json)", type=["json"])
+            archivo_subido = st.file_uploader("Sube tu log de eventos (.csv o .json)", type=["csv", "json"])
+            
             if archivo_subido is not None:
-                with st.spinner("Estandarizando registros xAPI..."):
-                    data = json.load(archivo_subido)
-                    df_xapi = pd.json_normalize(data)
-                    
-                    case_id = df_xapi.get('actor.name', df_xapi.get('actor.mbox', 'Usuario_XAPI'))
-                    verb = df_xapi.get('verb.display.en-US', df_xapi.get('verb.id', 'Acción'))
-                    obj = df_xapi.get('object.definition.name.en-US', df_xapi.get('object.id', 'Objeto'))
-                    
-                    df_raw["Case ID"] = case_id.astype(str)
-                    df_raw["Activity"] = ("[" + obj.astype(str) + "] " + verb.astype(str)).str.strip()
-                    df_raw["timestamp"] = df_xapi.get("timestamp")
-                    
-                    df_raw["workspace_raw"] = "LRS_Externo"
-                    df_raw["project_name"] = "Dataset_xAPI_Test"
-                    df_raw["education"] = "University degree" 
-                    df_raw["original_actor_id"] = df_raw["Case ID"]
+                with st.spinner("Leyendo archivo..."):
+                    # 1. Leemos el archivo dinámicamente según su extensión
+                    if archivo_subido.name.endswith('.csv'):
+                        df_externo = pd.read_csv(archivo_subido)
+                    else:
+                        data = json.load(archivo_subido)
+                        df_externo = pd.json_normalize(data)
+                        
+                    columnas = df_externo.columns.tolist()
+
+                # 2. EL WIZARD DE MAPEO
+                st.info("🪄 **Wizard de Configuración:** Hemos detectado las columnas de tu archivo. Por favor, mapea los tres campos obligatorios para la Minería de Procesos:")
+                
+                col_w1, col_w2, col_w3 = st.columns(3)
+                with col_w1:
+                    col_user = st.selectbox("👤 Identificador de Usuario (Case ID)", columnas, index=0)
+                with col_w2:
+                    col_act = st.selectbox("🎯 Actividad o Verbo", columnas, index=1 if len(columnas)>1 else 0)
+                with col_w3:
+                    col_time = st.selectbox("⏱️ Marca de Tiempo (Timestamp)", columnas, index=2 if len(columnas)>2 else 0)
+
+                # Opcional: Permitirle elegir una columna extra para hacer comparativas (como el Nivel Educativo en App Inventor)
+                col_extra = st.selectbox("📊 (Opcional) Columna de agrupación para análisis comparativo:", ["Ninguna"] + columnas)
+
+                # 3. CONVERSIÓN AL ESTÁNDAR INTERNO
+                df_raw = df_externo.copy()
+                df_raw["Case ID"] = df_raw[col_user].astype(str)
+                df_raw["Activity"] = df_raw[col_act].astype(str)
+                df_raw["timestamp"] = df_raw[col_time]
+                
+                # Inyectamos variables "dummy" para engañar al resto del código y que no explote
+                df_raw["workspace_raw"] = "Genérico"
+                df_raw["project_name"] = "Dataset Externo"
+                df_raw["original_actor_id"] = df_raw["Case ID"]
+                
+                if col_extra != "Ninguna":
+                    df_raw["education"] = df_raw[col_extra].astype(str)
+                else:
+                    df_raw["education"] = "Sin Categoría"
+                
+                # ACTIVAMOS LA BANDERA DEL MODO GENÉRICO
+                st.session_state["modo_generico"] = True
+                
+        # --- AQUÍ ENGANCHA TU PIPELINE COMÚN QUE YA TIENES ---
+        # if not df_raw.empty:
+        #     with st.spinner("Aplicando limpieza y segmentación global..."):
 
         # --- PIPELINE COMÚN DE LIMPIEZA (Se ejecuta si hay datos) ---
         if not df_raw.empty:
@@ -412,54 +447,101 @@ with tab2:
 # TAB 3 - SOJOURN TIMES Y ESTADÍSTICA
 # ============================================================
 
+# ============================================================
+# TAB 3 - RENDIMIENTO Y ESTADÍSTICA (PUNTO 4 APLICADO)
+# ============================================================
 with tab3:
-    st.header("Módulo 3: Análisis de Rendimiento y Estadística")
+    st.header("⏱️ Módulo 3: Análisis de Rendimiento y Estadística")
     
     if "df_clean" not in st.session_state:
         st.warning("⚠️ Debes completar la ingesta de datos en la Pestaña 1.")
     else:
-        st.info("Cálculo de Sojourn Times y validación de hipótesis (SciPy).")
+        st.info("Identificación de cuellos de botella estructurales (PM4Py) y validación de hipótesis (SciPy).")
         
-        # 1. Recuperamos datos y calculamos Sojourn Times
+        # 1. Recuperamos datos y calculamos Sojourn Times base (Necesario para el bloque estadístico 2)
         df_stats = st.session_state["df_clean"].copy()
         df_stats['Sojourn_Time_sec'] = df_stats.groupby('Case ID')['timestamp'].diff(-1).dt.total_seconds().abs()
         df_stats = df_stats.dropna(subset=['Sojourn_Time_sec'])
         df_stats = df_stats[df_stats['Sojourn_Time_sec'] < 900] # Filtro de pausas > 15 min
 
-        # --- NUEVO: PUNTO 5 - LEADERBOARD DE CUELLOS DE BOTELLA ---
+        # --- NUEVO: PUNTO 4 - LEADERBOARD DE CUELLOS DE BOTELLA (PM4PY CORE) ---
         st.subheader("1. Leaderboard: Top 5 Cuellos de Botella (Transiciones Lentas)")
-        st.write("Identificación exacta de las 'flechas rojas' del grafo. Muestra dónde se atascan más los usuarios.")
+        st.write("Identificación exacta de las 'flechas rojas' del grafo calculadas directamente desde el modelo de PM4Py.")
         
-        # Calculamos cuál fue la actividad siguiente para nombrar la transición
-        df_stats['Next_Activity'] = df_stats.groupby('Case ID')['Activity'].shift(-1)
-        df_stats_trans = df_stats.dropna(subset=['Next_Activity']).copy()
-        df_stats_trans['Transición'] = df_stats_trans['Activity'] + " ➔ " + df_stats_trans['Next_Activity']
-
-        # Agrupamos por transición, calculamos tiempo medio y número de veces que ocurrió
-        leaderboard = df_stats_trans.groupby('Transición').agg(
-            Tiempo_Medio_seg=('Sojourn_Time_sec', 'mean'),
-            Frecuencia=('Sojourn_Time_sec', 'count')
-        ).reset_index()
-
-        # Filtramos ruido: exigimos que la transición haya ocurrido al menos 5 veces en todo el dataset
-        leaderboard = leaderboard[leaderboard['Frecuencia'] >= 5]
+        # Slider para evitar que un alumno aislado distorsione el análisis
+        min_freq = st.slider(
+            "Frecuencia mínima de la transición", 
+            min_value=1, max_value=50, value=5,
+            help="Descarta transiciones atípicas. Si un paso solo ocurrió 1 vez y tardó 5 horas, es una anomalía, no un cuello de botella estructural."
+        )
         
-        # Ordenamos de mayor a menor tiempo y sacamos el Top 5
-        leaderboard = leaderboard.sort_values(by='Tiempo_Medio_seg', ascending=False).head(5)
-        
-        # Formateamos para que quede bonito en pantalla
-        leaderboard['Tiempo Medio'] = leaderboard['Tiempo_Medio_seg'].apply(lambda x: f"{x:.2f} s")
-        
-        # Reordenamos columnas para la visualización final
-        leaderboard_display = leaderboard[['Transición', 'Tiempo Medio', 'Frecuencia']].reset_index(drop=True)
-        leaderboard_display.index = leaderboard_display.index + 1 # Para que el ranking empiece en 1
-        
-        # Mostramos la tabla ocupando el ancho disponible
-        st.dataframe(leaderboard_display, use_container_width=True)
+        with st.spinner("Calculando matrices de rendimiento algorítmico..."):
+            # Formateamos para PM4Py
+            df_log = pm4py.format_dataframe(st.session_state["df_clean"].copy(), case_id="Case ID", activity_key="Activity", timestamp_key="timestamp")
+            
+            # Descubrimos las matrices reales del grafo
+            dfg_freq, _, _ = pm4py.discover_dfg(df_log)
+            dfg_perf, _, _ = pm4py.discover_performance_dfg(df_log)
+            
+            datos_cuellos = []
+            
+            for arco, metricas in dfg_perf.items():
+                frecuencia = dfg_freq.get(arco, 0)
+                
+                # Solo analizamos si la transición es estadísticamente relevante
+                if frecuencia >= min_freq:
+                    origen, destino = arco
+                    tiempo_medio_segundos = metricas.get('mean', 0)
+                    tiempo_mediano_segundos = metricas.get('median', 0)
+                    
+                    datos_cuellos.append({
+                        "Transición": f"{origen} ➔ {destino}",
+                        "Frecuencia": frecuencia,
+                        "Tiempo_Medio_sec": tiempo_medio_segundos,
+                        "Tiempo_Mediano_sec": tiempo_mediano_segundos
+                    })
+            
+            if datos_cuellos:
+                df_cuellos = pd.DataFrame(datos_cuellos)
+                
+                # Ordenamos por tiempo medio descendente y nos quedamos los 5 peores
+                df_cuellos = df_cuellos.sort_values(by="Tiempo_Medio_sec", ascending=False).head(5).reset_index(drop=True)
+                df_cuellos.index = df_cuellos.index + 1 # Empezar en 1
+                
+                # Función para formatear el tiempo bonito (ej. 02m 15s)
+                def formatear_tiempo(segundos):
+                    m, s = divmod(int(segundos), 60)
+                    h, m = divmod(m, 60)
+                    if h > 0: return f"{h:02d}h {m:02d}m {s:02d}s"
+                    elif m > 0: return f"{m:02d}m {s:02d}s"
+                    else: return f"{s:02d}s"
+                
+                df_cuellos["Tiempo Medio"] = df_cuellos["Tiempo_Medio_sec"].apply(formatear_tiempo)
+                df_cuellos["Tiempo Mediano"] = df_cuellos["Tiempo_Mediano_sec"].apply(formatear_tiempo)
+                
+                # Preparamos las columnas para la tabla
+                leaderboard_display = df_cuellos[["Transición", "Tiempo Medio", "Tiempo Mediano", "Frecuencia"]]
+                
+                # Layout en dos columnas: Tabla a la izquierda, Gráfico a la derecha
+                c1, c2 = st.columns([1.2, 1])
+                
+                with c1:
+                    st.dataframe(leaderboard_display, use_container_width=True)
+                    
+                with c2:
+                    fig, ax = plt.subplots(figsize=(6, 3))
+                    # Invertimos para que la transición más lenta salga arriba del todo en el gráfico
+                    top_5_chart = df_cuellos.iloc[::-1] 
+                    sns.barplot(data=top_5_chart, x="Tiempo_Medio_sec", y="Transición", palette="Reds", ax=ax)
+                    ax.set_xlabel("Tiempo Medio (Segundos)")
+                    ax.set_ylabel("")
+                    st.pyplot(fig)
+            else:
+                st.success("No se han encontrado cuellos de botella con la frecuencia mínima seleccionada.")
 
         st.divider()
 
-        # --- CONTRASTE ESTADÍSTICO (Lo que ya tenías) ---
+        # --- 2. ANÁLISIS ESTADÍSTICO (SciPy - Intacto de tu versión original) ---
         st.subheader("2. Análisis Estadístico y Contraste de Hipótesis")
         
         variable_contraste = st.selectbox(
@@ -504,7 +586,6 @@ with tab3:
                     st.info(f"**Conclusión (α=0.05):** Se MANTIENE la Hipótesis Nula. **No** hay diferencias estadísticas significativas en los tiempos de permanencia entre '{label_A}' y '{label_B}'.")
         else:
             st.warning("No hay suficientes datos para ejecutar los test estadísticos.")
-
 # ============================================================
 # TAB 4 - VISUALIZACIONES PARA LA MEMORIA
 # ============================================================
