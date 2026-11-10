@@ -72,11 +72,11 @@ with st.sidebar:
         activar_mod3 = st.checkbox("Módulo 3: Rendimiento y Estadística", value=True)
         activar_mod4 = st.checkbox("Módulo 4: Visualizaciones", value=True)
 
-@st.cache_resource
+@st.cache_resource #URL de conexión a NeonDB (PostgreSQL)
 def init_connection():
     URI = (
         "postgresql://neondb_owner:npg_Ovsjdyw9xr3e@"
-        "ep-silent-meadow-anssrw12.c-6.us-east-1.aws.neon.tech/"
+        "ep-silent-meadow-anssrw12.c-6.us-east-1.aws.neon.tech/" 
         "neondb?sslmode=require"
     )
     return create_engine(URI)
