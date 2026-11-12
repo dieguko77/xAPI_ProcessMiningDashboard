@@ -1,9 +1,8 @@
-streamlit
-pandas
-SQLAlchemy
-psycopg[binary]
-pm4py
-graphviz
-scipy
-matplotlib
-seaborn
+streamlit==1.66.0
+pandas==3.0.6
+pm4py==2.7.23.11
+scipy==1.18.1
+matplotlib==3.11.2
+seaborn==0.13.2
+SQLAlchemy==2.1.4
+psycopg2-binary==2.9.13

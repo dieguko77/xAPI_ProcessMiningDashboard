@@ -11,6 +11,29 @@ import json
 import os
 from datetime import datetime
 
+# Cacheamos el "motor" para que acepte CUALQUIER conexión que le pasemos desde la interfaz
+@st.cache_resource
+def init_engine_universal(uri):
+    return create_engine(uri)
+
+# Engine global para el caso de estudio MIT App Inventor / Neon
+engine = None
+
+
+def obtener_engine_neon():
+    global engine
+    if engine is None:
+        uri = os.getenv("DATABASE_URI", "")
+        if not uri:
+            raise ValueError("No se ha definido DATABASE_URI para la conexión Neon.")
+        engine = init_engine_universal(uri)
+    return engine
+
+# Cacheamos la descarga de datos
+@st.cache_data
+def fetch_data_sql(_engine, query):
+    return pd.read_sql(query, _engine)
+
 # --- INICIALIZACIÓN DE VARIABLES DE ESTADO ---
 if "umbral_segundos" not in st.session_state:
     st.session_state["umbral_segundos"] = 1.0
@@ -73,16 +96,6 @@ with st.sidebar:
         activar_mod3 = st.checkbox("Módulo 3: Rendimiento y Estadística", value=True)
         activar_mod4 = st.checkbox("Módulo 4: Visualizaciones", value=True)
 
-@st.cache_resource #URL de conexión a NeonDB (PostgreSQL)
-def init_connection():
-    URI = (
-        "postgresql://neondb_owner:npg_Ovsjdyw9xr3e@"
-        "ep-silent-meadow-anssrw12.c-6.us-east-1.aws.neon.tech/" 
-        "neondb?sslmode=require"
-    )
-    return create_engine(URI)
-
-engine = init_connection()
 
 # --- TÍTULO DINÁMICO ---
 if modo_analisis == "Caso de Estudio: MIT App Inventor":
@@ -150,47 +163,31 @@ def cargar_datos_neondb(conectar_bd):
 # ============================================================
 # TAB 1 - INGESTA, LIMPIEZA Y ESTRUCTURACIÓN
 # ============================================================
+# =========================================================
+# MÓDULO 1: INGESTA, LIMPIEZA Y ESTRUCTURACIÓN
+# =========================================================
 with tab1:
     st.header(
-    "Módulo 1: Ingesta, Limpieza y Estructuración", 
-    icon=":material/download:", 
-    help="Requisitos: El archivo debe contener Case ID, Activity y Timestamp. Filtra eventos en intervalos menores a 1 segundo."
-)
+        "Módulo 1: Ingesta, Limpieza y Estructuración", 
+        icon=":material/download:", 
+        help="Requisitos: El archivo o tabla debe contener Case ID, Activity y Timestamp. Filtra eventos en intervalos menores al umbral indicado."
+    )
     
-    # Descripciones condicionales
-    if modo_analisis == "Caso de Estudio: MIT App Inventor":
-        st.info("RF-PRE-01 a RF-PRE-04: ingesta, anonimización, filtrado de ruido, agrupamiento de sesiones y segmentación para el entorno MIT App Inventor.")
-    else:
-        st.info("El sistema mapeará tu archivo xAPI y aplicará algoritmos heurísticos para limpiar clics repetidos (ruido temporal) y segmentar automáticamente las sesiones de aprendizaje.")
-        
+    st.info("El sistema mapeará tu archivo o tabla SQL y aplicará algoritmos heurísticos para limpiar clics repetidos (ruido temporal) y segmentar automáticamente las sesiones de aprendizaje.", icon=":material/info:")
     st.divider()
-    df_raw = pd.DataFrame()
+
+    df_externo = pd.DataFrame()
 
     try:
-        # BIFURCACIÓN A: CONEXIÓN A NEONDB CON BACKUP
-        if modo_analisis == "Caso de Estudio: MIT App Inventor":
-            st.session_state["modo_generico"] = False
-            
-            df_raw = cargar_datos_neondb(conectar_bd=usar_bd_real)
-            
-            if not df_raw.empty:
-                df_raw["Case ID"] = "USR_" + df_raw["original_actor_id"].astype(str).str.zfill(2)
-                df_raw["Activity"] = ("[" + df_raw["object_type"].astype(str) + "] " + df_raw["verb"].astype(str)).str.strip()
-                df_raw["workspace_raw"] = df_raw["workspace_raw"].astype(str).str.strip()
-                
-                def normalizar_proyecto(nombre):
-                    nombre = str(nombre).lower().strip()
-                    if any(palabra in nombre for palabra in ["hola", "hello", "primer", "1", "app"]):
-                        return "P1: Hola Mundo"
-                    elif "latigo" in nombre or "látigo" in nombre:
-                        return "P2: El Látigo"
-                    else:
-                        return "P3: Tercer Proyecto"
-                        
-                df_raw["project_name"] = df_raw["project_raw"].apply(normalizar_proyecto)
+        # --- SELECTOR DE MÉTODO DE INGESTA ---
+        metodo_ingesta = st.radio(
+            "Selecciona el origen de los datos:",
+            ["Archivo Local (.csv, .json)", "Conexión a Base de Datos (SQL)"],
+            horizontal=True
+        )
 
-        # BIFURCACIÓN B: CARGA DE ARCHIVO EXTERNO (EL WIZARD)
-        else:
+        # OPCIÓN A: ARCHIVO LOCAL
+        if metodo_ingesta == "Archivo Local (.csv, .json)":
             archivo_subido = st.file_uploader("Sube tu log de eventos (.csv o .json)", type=["csv", "json"])
             
             if archivo_subido is not None:
@@ -200,164 +197,135 @@ with tab1:
                     else:
                         data = json.load(archivo_subido)
                         df_externo = pd.json_normalize(data)
-                        
-                    columnas = df_externo.columns.tolist()
 
-                st.info("**Wizard de Configuración:** Hemos detectado las columnas de tu archivo. Por favor, mapea los tres campos obligatorios para la Minería de Procesos:",icon=":material/auto_fix_high:")
-                col_w1, col_w2, col_w3 = st.columns(3)
-                with col_w1:
-                    col_user = st.selectbox(":material/person: Identificador de Usuario (Case ID)", columnas, index=0)
-                with col_w2:
-                    col_act = st.selectbox(":material/target: Actividad o Verbo", columnas, index=1 if len(columnas) > 1 else 0)
-                with col_w3:
-                    col_time = st.selectbox(":material/schedule: Marca de Tiempo (Timestamp)", columnas, index=2 if len(columnas) > 2 else 0)
+        # OPCIÓN B: BASE DE DATOS (CON VARIABLES DE ENTORNO)
+        else:
+            import os
+            
+            st.info("Introduce la cadena de conexión (URI) y la consulta SQL para extraer los datos.", icon=":material/database:")
+            col_db1, col_db2 = st.columns([1, 2])
+            
+            with col_db1:
+                # Lee automáticamente el archivo .env. Si no existe, lo deja en blanco.
+                db_uri_default = os.getenv("DATABASE_URI", "")
+                db_uri = st.text_input("URI de Conexión (ej. postgresql://user:pass@host/db):", value=db_uri_default, type="password")
+            
+            with col_db2:
+                db_query = st.text_area("Consulta SQL:", value="SELECT * FROM mi_tabla LIMIT 10000", height=68)
+                
+            if db_uri and db_query:
+                try:
+                    with st.spinner("Conectando a la base de datos y ejecutando consulta..."):
+                        motor_bd = init_engine_universal(db_uri)
+                        df_externo = fetch_data_sql(motor_bd, db_query)
+                        st.success(f"Conexión exitosa. Se han descargado {len(df_externo)} registros.", icon=":material/check_circle:")
+                except Exception as e:
+                    st.error(f"Error de conexión o en la consulta SQL: {e}", icon=":material/error:")
 
-                col_extra = st.selectbox(":material/analytics: (Opcional) Columna de agrupación para análisis comparativo:", ["Ninguna"] + columnas)
+        # --- WIZARD DE CONFIGURACIÓN ---
+        if not df_externo.empty:
+            columnas = df_externo.columns.tolist()
 
-                st.markdown("#### :material/filter_alt: Filtro de Limpieza Temporal")
+            st.info("**Wizard de Configuración:** Hemos detectado las columnas de tu dataset. Por favor, mapea los campos requeridos para la Minería de Procesos:", icon=":material/auto_fix_high:")
+            
+            col_w1, col_w2, col_w3 = st.columns(3)
+            with col_w1:
+                col_user = st.selectbox(":material/person: Identificador (Case ID)", columnas, index=0)
+            with col_w2:
+                col_act = st.selectbox(":material/target: Actividad o Verbo", columnas, index=1 if len(columnas) > 1 else 0)
+            with col_w3:
+                col_time = st.selectbox(":material/schedule: Marca de Tiempo (Timestamp)", columnas, index=2 if len(columnas) > 2 else 0)
 
-                umbral = st.number_input(
-                    "Umbral para considerar eventos como duplicados/simultáneos (en segundos):", 
-                    min_value=0.0, 
-                    max_value=60.0, 
-                    value=1.0, 
-                    step=0.5,
-                    key="umbral_segundos",
-                    help="Si un usuario registra varios eventos seguidos en un tiempo menor a este umbral, se considerarán ruido o doble clic, manteniendo solo el primero."
-                )
-                # ---------------------------------------------------
+            col_extra = st.selectbox(":material/analytics: (Opcional) Columna de agrupación para análisis comparativo:", ["Ninguna"] + columnas)
 
-                if st.button("Aplicar Configuración y Limpiar Datos", icon=":material/play_circle:"):
+            st.markdown("#### :material/filter_alt: Filtro de Limpieza Temporal")
 
+            umbral = st.number_input(
+                "Umbral para considerar eventos como duplicados/simultáneos (en segundos):", 
+                min_value=0.0, 
+                max_value=60.0, 
+                value=1.0, 
+                step=0.5,
+                key="umbral_segundos",
+                help="Si se registran varios eventos seguidos en un tiempo menor a este umbral, se considerarán ruido o doble clic, manteniendo solo el primero."
+            )
+
+            # --- BOTÓN DE PROCESAMIENTO ---
+            if st.button("Aplicar Configuración y Limpiar Datos", icon=":material/play_circle:"):
+
+                with st.spinner("Estandarizando y limpiando el Event Log..."):
                     df_raw = df_externo.copy()
+                    
+                    # 1. Estandarización base
                     df_raw["Case ID"] = df_raw[col_user].astype(str)
                     df_raw["Activity"] = df_raw[col_act].astype(str)
                     df_raw["timestamp"] = df_raw[col_time]
+                    df_raw["original_actor_id"] = df_raw["Case ID"] # Guardamos el usuario original para contar
 
-                    df_raw["workspace_raw"] = "Genérico"
-                    df_raw["project_name"] = "Dataset Externo"
-                    df_raw["original_actor_id"] = df_raw["Case ID"]
-
+                    # 2. Configuración de agrupación
                     if col_extra != "Ninguna":
-                        df_raw["education"] = df_raw[col_extra].astype(str)
+                        # Internamente lo llamamos 'education' para que los módulos 3 y 4 lo entiendan
+                        df_raw["education"] = df_raw[col_extra].astype(str).str.strip()
                         st.session_state["col_agrupacion_generica"] = col_extra
                     else:
                         df_raw["education"] = "Sin Categoría"
                         st.session_state["col_agrupacion_generica"] = None
 
-                    st.session_state["modo_generico"] = True
+                    # 3. Limpieza de fechas
+                    try:
+                        df_raw["timestamp"] = pd.to_datetime(df_raw["timestamp"], unit="ms")
+                    except (ValueError, TypeError):
+                        df_raw["timestamp"] = pd.to_datetime(df_raw["timestamp"], errors="coerce")
 
-        # --- PIPELINE COMÚN DE LIMPIEZA ---
-        if not df_raw.empty:
-            with st.spinner("Aplicando limpieza y segmentación global..."):
-                
-                try:
-                    df_raw["timestamp"] = pd.to_datetime(df_raw["timestamp"], unit="ms")
-                except (ValueError, TypeError):
-                    df_raw["timestamp"] = pd.to_datetime(df_raw["timestamp"], errors="coerce")
+                    df_raw = df_raw.dropna(subset=["timestamp"])
+                    df_raw = df_raw.sort_values(["Case ID", "timestamp"]).reset_index(drop=True)
 
-                df_raw = df_raw.dropna(subset=["timestamp"])
-                df_raw = df_raw.sort_values(["Case ID", "timestamp"]).reset_index(drop=True)
+                    total_crudo = len(df_raw)
 
-                total_crudo = len(df_raw)
-
-                df_raw["time_diff_sec"] = df_raw.groupby("Case ID")["timestamp"].diff().dt.total_seconds()
-                actividad_anterior = df_raw.groupby("Case ID")["Activity"].shift(1)
-                
-                # --- PUNTO 7: APLICACIÓN DEL UMBRAL DINÁMICO ---
-                # Sustituimos el '1' estático por la variable 'umbral_segundos' que definió el usuario
-                es_ruido = ((df_raw["Activity"] == actividad_anterior) & (df_raw["time_diff_sec"] <= st.session_state["umbral_segundos"]))
-
-                df_clean = df_raw[~es_ruido].copy()
-                df_clean.drop(columns="time_diff_sec", inplace=True)
-                ruido_eliminado = total_crudo - len(df_clean)
-
-                df_clean["time_diff_sec"] = df_clean.groupby("Case ID")["timestamp"].diff().dt.total_seconds()
-                nueva_sesion = ((df_clean["time_diff_sec"] > 1800) | df_clean["time_diff_sec"].isna())
-                df_clean["session_num"] = nueva_sesion.groupby(df_clean["Case ID"]).cumsum()
-                df_clean["Case ID"] = df_clean["Case ID"] + "_S" + df_clean["session_num"].astype(str)
-
-                total_limpio = len(df_clean)
-                total_sesiones = df_clean["Case ID"].nunique()
-                total_usuarios = df_clean["original_actor_id"].nunique()
-
-                # --- PUNTO 3: ICONO ACTUALIZADO ---
-                st.success("Pipeline de preprocesamiento ejecutado correctamente.", icon=":material/check_circle:")
-
-                c1, c2, c3, c4, c5 = st.columns(5)
-                c1.metric("Trazas en crudo", total_crudo)
-
-                # --- PUNTO 7: MÉTRICA DINÁMICA EN LA INTERFAZ ---
-                # Ahora la tarjeta mostrará "(1.5s)", "(0.5s)", etc. según lo elegido
-                c2.metric(f"Ruido filtrado ({st.session_state['umbral_segundos']}s)", f"-{ruido_eliminado}" if ruido_eliminado > 0 else "0")
-                c3.metric("Trazas útiles", total_limpio)
-                c4.metric("Usuarios únicos", total_usuarios)
-                c5.metric("Sesiones (Casos)", total_sesiones)
-
-                if "workspace_raw" in df_clean.columns:
-                    df_clean["Workspace"] = df_clean["workspace_raw"].astype(str).str.strip()
-
-                if "education" in df_clean.columns:
-                    df_clean["education"] = df_clean["education"].astype(str).str.strip()
-
-                # Guardamos el dataset final limpio en memoria
-                st.session_state["df_clean"] = df_clean
-
-                if not st.session_state.get("modo_generico", False):
-                    st.divider()
-                    st.subheader("Segmentación de Trazas (RF-PRE-04)")
-
-                    df_designer = df_clean[df_clean["Workspace"].str.contains("Designer", case=False, na=False)].copy()
-                    df_blocks = df_clean[df_clean["Workspace"].str.contains("Block", case=False, na=False)].copy()
-
-                    c1, c2 = st.columns(2)
-                    c1.metric("📐 Espacio: Designer", f"{len(df_designer)} eventos", f"{df_designer['Case ID'].nunique()} sesiones")
-                    c2.metric("🧩 Espacio: Blocks", f"{len(df_blocks)} eventos", f"{df_blocks['Case ID'].nunique()} sesiones")
-
-                    st.divider()
-                    st.subheader("Distribución por Proyectos")
-                    proyectos_counts = df_clean.groupby("project_name").agg(
-                        Eventos=("Activity", "count"),
-                        Sesiones=("Case ID", "nunique")
-                    ).reset_index()
+                    # 4. Eliminación de ruido basada en el umbral dinámico (Punto 7)
+                    df_raw["time_diff_sec"] = df_raw.groupby("Case ID")["timestamp"].diff().dt.total_seconds()
+                    actividad_anterior = df_raw.groupby("Case ID")["Activity"].shift(1)
                     
-                    cols_proj = st.columns(len(proyectos_counts))
-                    for i, row in proyectos_counts.iterrows():
-                        cols_proj[i].metric(f" {row['project_name']}", f"{row['Eventos']} eventos", f"{row['Sesiones']} sesiones")
+                    es_ruido = ((df_raw["Activity"] == actividad_anterior) & (df_raw["time_diff_sec"] <= st.session_state["umbral_segundos"]))
+
+                    df_clean = df_raw[~es_ruido].copy()
+                    df_clean.drop(columns="time_diff_sec", inplace=True)
+                    ruido_eliminado = total_crudo - len(df_clean)
+
+                    # 5. Segmentación de sesiones (Inactividad > 30 mins)
+                    df_clean["time_diff_sec"] = df_clean.groupby("Case ID")["timestamp"].diff().dt.total_seconds()
+                    nueva_sesion = ((df_clean["time_diff_sec"] > 1800) | df_clean["time_diff_sec"].isna())
+                    df_clean["session_num"] = nueva_sesion.groupby(df_clean["Case ID"]).cumsum()
+                    df_clean["Case ID"] = df_clean["Case ID"] + "_S" + df_clean["session_num"].astype(str)
+
+                    # 6. Cálculo de métricas finales
+                    total_limpio = len(df_clean)
+                    total_sesiones = df_clean["Case ID"].nunique()
+                    total_usuarios = df_clean["original_actor_id"].nunique()
+
+                    # Guardamos en sesión
+                    st.session_state["df_clean"] = df_clean
+
+                    # 7. Renderizado visual de resultados
+                    st.success("Pipeline de preprocesamiento ejecutado correctamente.", icon=":material/check_circle:")
+
+                    c1, c2, c3, c4, c5 = st.columns(5)
+                    c1.metric("Trazas en crudo", total_crudo)
+                    c2.metric(f"Ruido filtrado ({st.session_state['umbral_segundos']}s)", f"-{ruido_eliminado}" if ruido_eliminado > 0 else "0")
+                    c3.metric("Trazas útiles", total_limpio)
+                    c4.metric("Usuarios únicos", total_usuarios)
+                    c5.metric("Sesiones (Casos)", total_sesiones)
 
                     st.divider()
-                    st.subheader("Distribución por Nivel Educativo")
-
-                    df_high_school = df_clean[df_clean["education"] == "High school degree"].copy()
-                    df_university = df_clean[df_clean["education"] == "University degree"].copy()
-                    df_other_education = df_clean[~df_clean["education"].isin(["High school degree", "University degree"])].copy()
-
-                    hs_sesiones = df_high_school["Case ID"].nunique()
-                    uni_sesiones = df_university["Case ID"].nunique()
-                    other_sesiones = df_other_education["Case ID"].nunique()
-
-                    c1, c2, c3 = st.columns(3)
-                    c1.metric("🎓 High School", f"{len(df_high_school)} eventos", f"{hs_sesiones} sesiones")
-                    c2.metric("🏛️ University", f"{len(df_university)} eventos", f"{uni_sesiones} sesiones")
-                    c3.metric("📚 Otras", f"{len(df_other_education)} eventos", f"{other_sesiones} sesiones")
-
-                    st.session_state["df_designer"] = df_designer
-                    st.session_state["df_blocks"] = df_blocks
-                    st.session_state["df_high_school"] = df_high_school
-                    st.session_state["df_university"] = df_university
-                    st.session_state["df_other_education"] = df_other_education
-
-                else:
-                    st.divider()
-                    st.subheader(" Vista Previa del Log Estandarizado")
-                    st.write("Así han quedado estructuradas tus columnas tras pasar por el Wizard y el filtrado de sesiones:")
+                    st.subheader("Vista Previa del Log Estandarizado")
+                    st.write("Así han quedado estructuradas tus columnas tras pasar por el Wizard y el filtrado:")
                     st.dataframe(
                         df_clean[["Case ID", "Activity", "timestamp", "education"]].head(10),
                         use_container_width=True
                     )
 
     except Exception as e:
-        st.error(f"Error crítico en el pipeline de datos: {e}")
+        st.error(f"Error crítico en el pipeline de datos: {e}", icon=":material/error:")
 # ============================================================
 # TAB 2 - DFG (Process Mining)
 # ============================================================

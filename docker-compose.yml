@@ -1,0 +1,14 @@
+
+services:
+  epm-engine:
+    build: .
+    container_name: epm_universal_tfm
+    ports:
+      - "8501:8501"
+    volumes:
+      - .:/app
+    env_file:
+      - .env
+    environment:
+      - TZ=Europe/Madrid
+    restart: unless-stopped

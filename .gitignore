@@ -1,3 +1,12 @@
-*.csv
-*.json
+# Archivos de entorno y secretos
+.env
+.streamlit/secrets.toml
+
+# Archivos temporales de Python
 __pycache__/
+*.pyc
+*.pyo
+
+# Archivos de entorno virtual (por si acaso usas venv)
+venv/
+env/
