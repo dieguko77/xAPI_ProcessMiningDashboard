@@ -1,4 +1,5 @@
 import streamlit as st
+import streamlit.components.v1 as components
 import pandas as pd
 import pm4py
 from pm4py.visualization.dfg import visualizer as dfg_visualizer
@@ -63,7 +64,6 @@ tab1, tab2, tab3, tab4 = st.tabs([
     ":material/timer: 3. Rendimiento",
     ":material/bar_chart: 4. Visualizaciones"
 ])
-
 # =========================================================
 # MÓDULO 1: INGESTA, LIMPIEZA Y ESTRUCTURACIÓN (UNIVERSAL)
 # =========================================================
@@ -556,13 +556,10 @@ with tab3:
 # =========================================================
 # MÓDULO 4: VISUALIZACIONES GRÁFICAS (UNIVERSAL)
 # =========================================================
-# =========================================================
-# MÓDULO 4: VISUALIZACIONES GRÁFICAS (UNIVERSAL)
-# =========================================================
 with tab4:
     st.header(
-        "Módulo 4: Visualizaciones Gráficas", 
-        icon=":material/bar_chart:", 
+        "Módulo 4: Visualizaciones Gráficas",
+        icon=":material/bar_chart:",
         help="**Requisitos del módulo:**\n"
              "- **Top 10 Actividades:** Requiere únicamente las columnas base (`Case ID`, `Activity`, `timestamp`).\n"
              "- **Gráficos Comparativos:** Requieren haber mapeado una **Columna de agrupación opcional** en el Wizard del Módulo 1 con al menos 2 categorías."
@@ -575,7 +572,7 @@ with tab4:
         st.error("Debes completar la ingesta de datos en el Módulo 1 primero.", icon=":material/warning:")
     else:
         sns.set_theme(style="whitegrid", context="paper")
-        
+
         df_vis = st.session_state['df_clean'].copy()
         df_vis['Sojourn_Time_sec'] = df_vis.groupby('Case ID')['timestamp'].diff(-1).dt.total_seconds().abs()
         df_vis_time = df_vis[df_vis['Sojourn_Time_sec'] < 900].copy()
@@ -587,7 +584,7 @@ with tab4:
             "Countplot: Volumen de Eventos",
             "Proporción de Interacciones (Pie Chart)"
         ]
-        
+
         st.markdown("#### :material/dashboard: Panel de Visualización")
         graficas_seleccionadas = st.multiselect(
             "Selecciona qué gráficas deseas generar:",
@@ -597,39 +594,77 @@ with tab4:
         )
         st.divider()
 
-        # --- PUNTO 9: FUNCIÓN AUXILIAR PARA DESCARGA ---
+        # --- PUNTO 9: FUNCIONES AUXILIARES PARA DESCARGA (PNG, SVG, CSV) ---
         import io
-        def get_image_download_link(fig, filename):
+
+        def get_image_bytes(fig, fmt="png"):
             buf = io.BytesIO()
-            fig.savefig(buf, format="png", bbox_inches='tight', dpi=300)
+            if fmt == "png":
+                fig.savefig(buf, format="png", bbox_inches="tight", dpi=300)
+            else:
+                fig.savefig(buf, format="svg", bbox_inches="tight")
             buf.seek(0)
-            return buf
+            return buf.getvalue()
+
+        def render_download_buttons(fig, df_export, base_name, key_prefix):
+            col_b1, col_b2, col_b3 = st.columns(3)
+            with col_b1:
+                st.download_button(
+                    label=":material/download: PNG",
+                    data=get_image_bytes(fig, fmt="png"),
+                    file_name=f"{base_name}.png",
+                    mime="image/png",
+                    key=f"{key_prefix}_png",
+                    use_container_width=True
+                )
+            with col_b2:
+                st.download_button(
+                    label=":material/download: SVG",
+                    data=get_image_bytes(fig, fmt="svg"),
+                    file_name=f"{base_name}.svg",
+                    mime="image/svg+xml",
+                    key=f"{key_prefix}_svg",
+                    use_container_width=True
+                )
+            with col_b3:
+                # utf-8-sig conserva tildes y caracteres especiales al abrirlo en Excel
+                csv_bytes = df_export.to_csv(index=False).encode("utf-8-sig")
+                st.download_button(
+                    label=":material/download: CSV",
+                    data=csv_bytes,
+                    file_name=f"{base_name}.csv",
+                    mime="text/csv",
+                    key=f"{key_prefix}_csv",
+                    use_container_width=True
+                )
+            plt.close(fig)
 
         # --- GRÁFICA 1: TOP 10 ACTIVIDADES (No requiere agrupación) ---
         if "Top 10 Actividades más Frecuentes" in graficas_seleccionadas:
             st.subheader("1. Top 10 Actividades Más Frecuentes")
             st.write("Visión general de las acciones más repetidas en el registro de eventos.")
-            
+
             top_acts = df_vis['Activity'].value_counts().nlargest(10).reset_index()
             top_acts.columns = ['Activity', 'Count']
-            
+
             if not top_acts.empty:
                 fig3, ax3 = plt.subplots(figsize=(10, 5))
-                # Uso hue para evitar el deprecation warning de seaborn
-                sns.barplot(data=top_acts, y='Activity', x='Count', hue='Activity', ax=ax3, palette="viridis", legend=False)
+                sns.barplot(
+                    data=top_acts,
+                    y='Activity',
+                    x='Count',
+                    hue='Activity',
+                    ax=ax3,
+                    palette="viridis",
+                    legend=False
+                )
                 ax3.set_title("Top 10 Actividades / Verbos (Global)")
                 ax3.set_xlabel("Frecuencia Absoluta (Eventos)")
                 ax3.set_ylabel("Actividad")
                 plt.tight_layout()
-                
+
                 st.pyplot(fig3)
-                st.download_button(
-                    label=":material/download: Descargar Top 10 (PNG)",
-                    data=get_image_download_link(fig3, "top_10_actividades.png"),
-                    file_name="top_10_actividades.png",
-                    mime="image/png",
-                    key="btn_descarga_top10"
-                )
+                render_download_buttons(fig3, top_acts, "top_10_actividades", "btn_descarga_top10")
             else:
                 st.error("No se han encontrado actividades válidas para graficar.", icon=":material/close:")
             st.divider()
@@ -639,113 +674,164 @@ with tab4:
         categorias_validas = df_vis['education'].dropna().unique() if col_agrupacion else []
         tiene_agrupacion_valida = (col_agrupacion is not None) and (len(categorias_validas) >= 2)
 
-        # Si el usuario quiere alguna de las otras 3 gráficas, comprobamos si tiene la columna
-        graficas_agrupacion = ["Boxplot: Tiempos de Permanencia", "Countplot: Volumen de Eventos", "Proporción de Interacciones (Pie Chart)"]
+        graficas_agrupacion = [
+            "Boxplot: Tiempos de Permanencia",
+            "Countplot: Volumen de Eventos",
+            "Proporción de Interacciones (Pie Chart)"
+        ]
+
         if any(graf in graficas_seleccionadas for graf in graficas_agrupacion):
             if not col_agrupacion:
-                st.error("**Estructura insuficiente:** Para visualizar Boxplots, Distribuciones o Proporciones debes regresar al Módulo 1 y mapear una Columna de Agrupación.", icon=":material/close:")
+                st.error(
+                    "**Estructura insuficiente:** Para visualizar Boxplots, Distribuciones o Proporciones debes regresar al Módulo 1 y mapear una Columna de Agrupación.",
+                    icon=":material/close:"
+                )
             elif not tiene_agrupacion_valida:
-                st.error(f"**Estructura inválida:** La columna `{col_agrupacion}` debe contener al menos 2 categorías distintas.", icon=":material/close:")
+                st.error(
+                    f"**Estructura inválida:** La columna `{col_agrupacion}` debe contener al menos 2 categorías distintas.",
+                    icon=":material/close:"
+                )
             else:
-                # El usuario cumple los requisitos, vamos a renderizar las gráficas solicitadas
-                col_v1, col_v2 = st.columns(2)
-                
-                # --- GRÁFICA 2: BOXPLOT DE TIEMPOS ---
-                if "Boxplot: Tiempos de Permanencia" in graficas_seleccionadas:
-                    with col_v1:
-                        st.subheader(f"2. Tiempos de Permanencia por {col_agrupacion}")
-                        st.write(f"Distribución de *Sojourn Times*.")
-                        
-                        top_cats = df_vis_time['education'].value_counts().nlargest(6).index
-                        df_box_gen = df_vis_time[df_vis_time['education'].isin(top_cats)].copy()
-                        
-                        # PUNTO 8: Ejes de tiempo dinámicos
-                        media_global = df_box_gen['Sojourn_Time_sec'].mean()
-                        if media_global > 3600:
-                            df_box_gen['Tiempo_Plot'] = df_box_gen['Sojourn_Time_sec'] / 3600
-                            unidad = "Horas"
-                        elif media_global > 60:
-                            df_box_gen['Tiempo_Plot'] = df_box_gen['Sojourn_Time_sec'] / 60
-                            unidad = "Minutos"
-                        else:
-                            df_box_gen['Tiempo_Plot'] = df_box_gen['Sojourn_Time_sec']
-                            unidad = "Segundos"
+                mostrar_box = "Boxplot: Tiempos de Permanencia" in graficas_seleccionadas
+                mostrar_count = "Countplot: Volumen de Eventos" in graficas_seleccionadas
+                mostrar_pie = "Proporción de Interacciones (Pie Chart)" in graficas_seleccionadas
 
-                        if not df_box_gen.empty:
-                            fig1, ax1 = plt.subplots(figsize=(6, 5))
-                            sns.boxplot(data=df_box_gen, x='education', y='Tiempo_Plot', hue='education', ax=ax1, palette="Set2", legend=False)
-                            ax1.set_title(f"Tiempos de Permanencia por {col_agrupacion}")
-                            ax1.set_ylabel(unidad)
-                            ax1.set_xlabel(col_agrupacion)
-                            ax1.tick_params(axis='x', rotation=25)
-                            
-                            q95 = df_box_gen['Tiempo_Plot'].quantile(0.95)
-                            if pd.notna(q95) and q95 > 0:
-                                ax1.set_ylim(0, q95 * 1.2)
-                            
-                            plt.tight_layout()
-                            st.pyplot(fig1)
-                            st.download_button(
-                                label=":material/download: Descargar Boxplot (PNG)",
-                                data=get_image_download_link(fig1, "boxplot.png"),
-                                file_name="boxplot.png",
-                                mime="image/png",
-                                key="btn_descarga_boxplot"
+                if mostrar_box or mostrar_count:
+                    col_v1, col_v2 = st.columns(2)
+
+                    # --- GRÁFICA 2: BOXPLOT DE TIEMPOS ---
+                    if mostrar_box:
+                        with col_v1:
+                            st.subheader(f"2. Tiempos de Permanencia por {col_agrupacion}")
+                            st.write("Distribución de *Sojourn Times*.")
+
+                            top_cats = df_vis_time['education'].value_counts().nlargest(6).index
+                            df_box_gen = df_vis_time[df_vis_time['education'].isin(top_cats)].copy()
+
+                            # PUNTO 8: Ejes de tiempo dinámicos
+                            media_global = df_box_gen['Sojourn_Time_sec'].mean()
+                            if media_global > 3600:
+                                df_box_gen['Tiempo_Plot'] = df_box_gen['Sojourn_Time_sec'] / 3600
+                                unidad = "Horas"
+                            elif media_global > 60:
+                                df_box_gen['Tiempo_Plot'] = df_box_gen['Sojourn_Time_sec'] / 60
+                                unidad = "Minutos"
+                            else:
+                                df_box_gen['Tiempo_Plot'] = df_box_gen['Sojourn_Time_sec']
+                                unidad = "Segundos"
+
+                            if not df_box_gen.empty:
+                                fig1, ax1 = plt.subplots(figsize=(6, 5))
+                                sns.boxplot(
+                                    data=df_box_gen,
+                                    x='education',
+                                    y='Tiempo_Plot',
+                                    hue='education',
+                                    ax=ax1,
+                                    palette="Set2",
+                                    legend=False
+                                )
+                                ax1.set_title(f"Tiempos de Permanencia por {col_agrupacion}")
+                                ax1.set_ylabel(unidad)
+                                ax1.set_xlabel(col_agrupacion)
+                                ax1.tick_params(axis='x', rotation=25)
+
+                                q95 = df_box_gen['Tiempo_Plot'].quantile(0.95)
+                                if pd.notna(q95) and q95 > 0:
+                                    ax1.set_ylim(0, q95 * 1.2)
+
+                                plt.tight_layout()
+                                st.pyplot(fig1)
+
+                                df_box_csv = df_box_gen[['education', 'Tiempo_Plot']].rename(
+                                    columns={'education': col_agrupacion, 'Tiempo_Plot': f'Tiempo ({unidad})'}
+                                )
+                                render_download_buttons(fig1, df_box_csv, "boxplot_tiempos", "btn_descarga_boxplot")
+                            else:
+                                st.error("Datos insuficientes para calcular tiempos de permanencia.", icon=":material/close:")
+
+                    # --- GRÁFICA 3: COUNTPLOT DE VOLUMEN ---
+                    if mostrar_count:
+                        with col_v2:
+                            st.subheader(f"3. Volumen de Eventos por {col_agrupacion}")
+                            st.write("Cantidad de registros totales analizados.")
+
+                            top_cats_count = df_vis['education'].value_counts().nlargest(6).index
+                            df_count_gen = df_vis[df_vis['education'].isin(top_cats_count)]
+
+                            fig2, ax2 = plt.subplots(figsize=(6, 5))
+                            sns.countplot(
+                                data=df_count_gen,
+                                x='education',
+                                hue='education',
+                                ax=ax2,
+                                palette="Pastel1",
+                                order=top_cats_count,
+                                legend=False
                             )
-                        else:
-                            st.error("Datos insuficientes para calcular tiempos de permanencia.", icon=":material/close:")
+                            ax2.set_title(f"Volumen de Eventos por {col_agrupacion}")
+                            ax2.set_ylabel("Número de Eventos")
+                            ax2.set_xlabel(col_agrupacion)
+                            ax2.tick_params(axis='x', rotation=25)
 
-                # --- GRÁFICA 3: COUNTPLOT DE VOLUMEN ---
-                if "Countplot: Volumen de Eventos" in graficas_seleccionadas:
-                    with col_v2:
-                        st.subheader(f"3. Volumen de Eventos por {col_agrupacion}")
-                        st.write(f"Cantidad de registros totales analizados.")
-                        
-                        top_cats_count = df_vis['education'].value_counts().nlargest(6).index
-                        df_count_gen = df_vis[df_vis['education'].isin(top_cats_count)]
-                        
-                        fig2, ax2 = plt.subplots(figsize=(6, 5))
-                        sns.countplot(data=df_count_gen, x='education', hue='education', ax=ax2, palette="Pastel1", order=top_cats_count, legend=False)
-                        ax2.set_title(f"Volumen de Eventos por {col_agrupacion}")
-                        ax2.set_ylabel("Número de Eventos")
-                        ax2.set_xlabel(col_agrupacion)
-                        ax2.tick_params(axis='x', rotation=25)
-                        
-                        plt.tight_layout()
-                        st.pyplot(fig2)
-                        st.download_button(
-                            label=":material/download: Descargar Distribución (PNG)",
-                            data=get_image_download_link(fig2, "volumen_eventos.png"),
-                            file_name="volumen_eventos.png",
-                            mime="image/png",
-                            key="btn_descarga_countplot"
-                        )
-                
-                st.divider()
+                            plt.tight_layout()
+                            st.pyplot(fig2)
+
+                            df_count_csv = (
+                                df_count_gen['education']
+                                .value_counts()
+                                .reindex(top_cats_count)
+                                .reset_index()
+                            )
+                            df_count_csv.columns = [col_agrupacion, 'Numero_Eventos']
+                            render_download_buttons(fig2, df_count_csv, "volumen_eventos", "btn_descarga_countplot")
+
+                    if mostrar_pie:
+                        st.divider()
 
                 # --- GRÁFICA 4: PIE CHART DE PROPORCIÓN ---
-                if "Proporción de Interacciones (Pie Chart)" in graficas_seleccionadas:
+                if mostrar_pie:
                     st.subheader(f"4. Proporción de Interacciones por {col_agrupacion}")
-                    st.write(f"Reparto porcentual de eventos en el registro.")
-                    
+                    st.write("Reparto porcentual de eventos en el registro.")
+
                     cat_counts = df_vis['education'].value_counts().nlargest(6)
-                    
-                    fig4, ax4 = plt.subplots(figsize=(4, 4))
+                    total_cat = cat_counts.sum()
+                    etiquetas_leyenda = [
+                        f"{cat} ({(val / total_cat) * 100:.2f}%)"
+                        for cat, val in cat_counts.items()
+                    ]
+
+                    fig4, ax4 = plt.subplots(figsize=(7, 4))
                     colores_pastel = sns.color_palette("Set2")[0:len(cat_counts)]
-                    ax4.pie(
-                        cat_counts, labels=cat_counts.index, autopct='%1.2f%%', 
-                        startangle=90, colors=colores_pastel, 
-                        wedgeprops={'edgecolor': 'white', 'linewidth': 1.5},
-                        textprops={'fontsize': 10}
+
+                    wedges, _ = ax4.pie(
+                        cat_counts,
+                        labels=None,
+                        startangle=90,
+                        colors=colores_pastel,
+                        wedgeprops={'edgecolor': 'white', 'linewidth': 1.5}
                     )
+
+                    ax4.legend(
+                        wedges,
+                        etiquetas_leyenda,
+                        title=col_agrupacion,
+                        loc="center left",
+                        bbox_to_anchor=(1.02, 0.5),
+                        frameon=False,
+                        fontsize=9.5,
+                        title_fontsize=10
+                    )
+
                     ax4.set_title(f"Proporción por {col_agrupacion}", fontsize=12)
+                    ax4.axis("equal")
                     plt.tight_layout()
-                    
+
                     st.pyplot(fig4, use_container_width=False)
-                    st.download_button(
-                        label=":material/download: Descargar Pie Chart (PNG)",
-                        data=get_image_download_link(fig4, "piechart.png"),
-                        file_name="piechart.png",
-                        mime="image/png",
-                        key="btn_descarga_pie"
-                    )
+
+                    df_pie_csv = pd.DataFrame({
+                        col_agrupacion: cat_counts.index,
+                        'Eventos': cat_counts.values,
+                        'Porcentaje (%)': ((cat_counts.values / total_cat) * 100).round(2)
+                    })
+                    render_download_buttons(fig4, df_pie_csv, "proporcion_interacciones", "btn_descarga_pie")
