@@ -26,23 +26,21 @@ def fetch_data_sql(_engine, query):
 if "umbral_segundos" not in st.session_state:
     st.session_state["umbral_segundos"] = 1.0
 
-# ============================================================
 # CONFIGURACIÓN E INICIO
-# ============================================================
 st.set_page_config(
-    page_title="EPM Engine | Motor Universal xAPI",
+    page_title="EPM Engine | xAPI",
     page_icon=":material/account_tree:",
     layout="wide",
     initial_sidebar_state="expanded"
 )
 
-# --- BARRA LATERAL (NAVEGACIÓN UNIVERSAL) ---
+# BARRA LATERAL
 with st.sidebar:
     import os
     if os.path.exists("logo.jpg"):
         st.image("logo.jpg", use_container_width=True)
     st.title("EPM Engine", icon=":material/settings:")
-    st.markdown("**Motor Universal de Minería de Procesos (xAPI)**")
+    st.markdown("**Motor de Minería de Procesos (xAPI)**")
     st.markdown("Autor: Diego Gómez Ramírez")
     st.divider()
     
@@ -54,19 +52,19 @@ with st.sidebar:
     activar_mod3 = st.toggle("Módulo 3: Rendimiento y Estadística", value=True)
     activar_mod4 = st.toggle("Módulo 4: Visualizaciones", value=True)
 
-# --- TÍTULO PRINCIPAL ---
-st.title("Motor Universal de Minería de Procesos (xAPI)")
+# TÍTULO PRINCIPAL
+st.title("Motor de Minería de Procesos (xAPI)")
 
-# --- PESTAÑAS PRINCIPALES ---
+# PESTAÑAS PRINCIPALES 
 tab1, tab2, tab3, tab4 = st.tabs([
     ":material/download: 1. Ingesta y Limpieza", 
     ":material/account_tree: 2. Descubrimiento (DFG)", 
     ":material/timer: 3. Rendimiento",
     ":material/bar_chart: 4. Visualizaciones"
 ])
-# =========================================================
-# MÓDULO 1: INGESTA, LIMPIEZA Y ESTRUCTURACIÓN (UNIVERSAL)
-# =========================================================
+
+# MÓDULO 1: INGESTA, LIMPIEZA Y ESTRUCTURACIÓN 
+
 with tab1:
     st.header(
         "Módulo 1: Ingesta, Limpieza y Estructuración", 
@@ -80,8 +78,7 @@ with tab1:
     df_raw = pd.DataFrame()
 
     try:
-        # --- SELECTOR DE MÉTODO DE INGESTA ---
-        # Sin emojis, texto limpio para las opciones
+        # SELECTOR DE MÉTODO DE INGESTA 
         metodo_ingesta = st.radio(
             "Selecciona el origen de los datos:",
             ["Archivo Local (.csv, .json)", "Conexión a Base de Datos (SQL)"],
@@ -104,7 +101,6 @@ with tab1:
                         
         # OPCIÓN B: BASE DE DATOS
         else:
-            # Usando Google Material Symbols puros
             st.info("Introduce la cadena de conexión (URI) y la consulta SQL para extraer los datos.", icon=":material/database:")
             col_db1, col_db2 = st.columns([1, 2])
             
@@ -123,7 +119,7 @@ with tab1:
                 except Exception as e:
                     st.error(f"Error de conexión o en la consulta SQL: {e}", icon=":material/error:")
 
-        # --- WIZARD DE CONFIGURACIÓN (Solo aparece si logramos cargar datos por cualquier vía) ---
+        # WIZARD DE CONFIGURACIÓN
         if not df_externo.empty:
             columnas = df_externo.columns.tolist()
 
@@ -139,7 +135,7 @@ with tab1:
 
             col_extra = st.selectbox(":material/analytics: (Opcional) Columna de agrupación para análisis comparativo:", ["Ninguna"] + columnas)
 
-            # --- FILTRO DE LIMPIEZA TEMPORAL ---
+            #FILTRO DE LIMPIEZA TEMPORAL
             st.markdown("#### :material/filter_alt: Filtro de Limpieza Temporal")
             umbral = st.number_input(
                 "Umbral para considerar eventos como duplicados/simultáneos (en segundos):", 
@@ -172,7 +168,7 @@ with tab1:
 
                 st.session_state["modo_generico"] = True
 
-            # --- PIPELINE COMÚN DE LIMPIEZA ---
+            #  PIPELINE COMÚN DE LIMPIEZA
             if not df_raw.empty:
                 with st.spinner("Aplicando limpieza y segmentación global..."):
                     
@@ -225,13 +221,25 @@ with tab1:
                     # Guardado en memoria
                     st.session_state["df_clean"] = df_clean
 
-                    st.divider()
-                    st.subheader("Vista Previa del Log Estandarizado")
-                    st.write("Así han quedado estructuradas tus columnas tras pasar por el Wizard y el filtrado de sesiones:")
-                    st.dataframe(
-                        df_clean[["Case ID", "Activity", "timestamp", "education"]].head(10),
-                        use_container_width=True
-                    )
+        #VISTA PREVIA Y DESCARGA
+        if "df_clean" in st.session_state and not st.session_state["df_clean"].empty:
+            df_mostrar = st.session_state["df_clean"]
+
+            st.divider()
+            st.subheader("Vista Previa del Log Estandarizado")
+            st.write("Se muestran los 10 primeros registros. Puedes descargar el log completo con el botón inferior:")
+            st.dataframe(
+                df_mostrar[["Case ID", "Activity", "timestamp", "education"]].head(10),
+                use_container_width=True
+            )
+
+            st.download_button(
+                label="Descargar log completo (.csv)",
+                data=df_mostrar.to_csv(index=False).encode("utf-8"),
+                file_name="log_estandarizado_completo.csv",
+                mime="text/csv",
+                icon=":material/download:"
+            )
 
     except Exception as e:
         st.error(f"Error crítico en el pipeline de datos: {e}")
@@ -242,13 +250,13 @@ with tab2:
         help="**Requisitos del módulo:** `Case ID` (Identificador), `Activity` (Verbo/Acción) y `timestamp` (Marca de tiempo)."
     )
 
-    # --- BLINDAJE SI EL MÓDULO ESTÁ APAGADO ---
+    # BLINDAJE SI EL MÓDULO ESTÁ APAGADO
     if not activar_mod2:
         st.warning("El Módulo 2 está desactivado. Puedes encenderlo en la barra lateral.", icon=":material/pause_circle:")
     elif "df_clean" not in st.session_state:
         st.error("Debes completar la ingesta de datos en el Módulo 1 primero.", icon=":material/warning:")
     else:
-        # --- FILTROS DE MINERÍA (Punto 6 completado) ---
+        #  FILTROS DE MINERÍA
         st.markdown("#### :material/tune: Ajustes del Grafo")
         
         tipo_grafo = st.radio(
@@ -278,7 +286,6 @@ with tab2:
         slider_acts = slider_acts_val / 100.0
         slider_paths = slider_paths_val / 100.0
         
-        # --- (A partir de aquí ya sigue tu código de pm4py) ---
         def generar_grafo_dfg(df_log):
             if df_log.empty:
                 return None
@@ -327,8 +334,6 @@ with tab2:
                 if a in actividades_validas and b in actividades_validas and f >= umbral_path
             }
             
-            # --- NOTA: AQUÍ FALTA EL RETURN CON EL GRAPHVIZ ---
-            # Asumo que en tu siguiente bloque viene la generación del archivo GVD y el return, pásamelo para cerrarlo.
             if not dfg_filtrado:
                 return None
 
@@ -346,14 +351,14 @@ with tab2:
                 variant=variante_vis
             )
 
-        # Rescatamos el dataset limpio de la memoria para pasarlo a los grafos
+       
         df_base = st.session_state["df_clean"]
 
-        # --- RENDERIZADO DEL GRAFO (UNIVERSAL) ---
+        # RENDERIZADO DEL GRAFO
         col_agrupacion = st.session_state.get("col_agrupacion_generica")
 
         if col_agrupacion:
-            # En el Wizard (Módulo 1) guardamos temporalmente los datos de esta agrupación en la columna 'education'
+            
             categorias = sorted(df_base["education"].unique())
 
             st.subheader(f"Análisis comparativo por: {col_agrupacion}", icon=":material/analytics:")
@@ -389,9 +394,9 @@ with tab2:
                     st.image(grafo_global.pipe(format='png'), use_container_width=True)
                 else:
                     st.warning("No hay datos suficientes para generar el grafo.", icon=":material/warning:")
-# =========================================================
-# MÓDULO 3: RENDIMIENTO Y ESTADÍSTICA (UNIVERSAL)
-# =========================================================
+
+# MÓDULO 3: RENDIMIENTO Y ESTADÍSTICA 
+
 with tab3:
     st.header(
         "Módulo 3: Rendimiento y Cuellos de Botella", 
@@ -401,7 +406,7 @@ with tab3:
              "- **Contraste de Hipótesis (SciPy):** Requiere haber mapeado una **Columna de agrupación opcional** en el Wizard del Módulo 1 con al menos 2 categorías distintas."
     )
 
-    # --- BLINDAJE SI EL MÓDULO ESTÁ APAGADO O SIN DATOS ---
+    #  BLINDAJE SI EL MÓDULO ESTÁ APAGADO O SIN DATOS 
     if not activar_mod3:
         st.warning("El Módulo 3 está desactivado. Puedes encenderlo en la barra lateral.", icon=":material/pause_circle:")
     elif "df_clean" not in st.session_state:
@@ -415,147 +420,190 @@ with tab3:
         df_stats = df_stats.dropna(subset=['Sojourn_Time_sec'])
         df_stats = df_stats[df_stats['Sojourn_Time_sec'] < 900] # Filtro de pausas > 15 min (900s)
 
-        # --- SUBMÓDULO 3.1: LEADERBOARD DE CUELLOS DE BOTELLA (PM4PY CORE) ---
-        st.subheader("1. Leaderboard: Top 5 Cuellos de Botella (Transiciones Lentas)")
-        st.write("Identificación exacta de las transiciones con mayor demora calculadas desde el modelo de rendimiento.")
+        #  SUBMÓDULO 3.1: LEADERBOARD DE TRANSICIONES LENTAS
+        st.subheader("1. Leaderboard: Top 5 Transiciones con Mayor Duración")
+        st.write("Identificación de las transiciones con mayor tiempo mediano entre eventos consecutivos (filtrando pausas > 15 min).")
         
         min_freq = st.slider(
             "Frecuencia mínima de la transición", 
-            min_value=1, max_value=50, value=5,
-            help="Descarta transiciones atípicas. Si un paso solo ocurrió 1 vez y tardó mucho, es una anomalía aislada, no un cuello de botella estructural."
+            min_value=1, max_value=50, value=15,
+            help="Descarta transiciones atípicas con pocas ocurrencias."
         )
-        with st.spinner("Calculando matrices de rendimiento algorítmico..."):
-            df_log = pm4py.format_dataframe(
-                st.session_state["df_clean"].copy(), 
-                case_id="Case ID", 
-                activity_key="Activity", 
-                timestamp_key="timestamp"
-            )
-            
-            dfg_freq, _, _ = pm4py.discover_dfg(df_log)
-            dfg_perf, _, _ = pm4py.discover_performance_dfg(df_log)
-            
-            datos_cuellos = []
-            
-            for arco, metricas in dfg_perf.items():
-                frecuencia = dfg_freq.get(arco, 0)
-                
-                if frecuencia >= min_freq:
-                    origen, destino = arco
-                    tiempo_medio_segundos = metricas.get('mean', 0)
-                    tiempo_mediano_segundos = metricas.get('median', 0)
-                    
-                    datos_cuellos.append({
-                        "Transición": f"{origen} ➔ {destino}",
-                        "Frecuencia": frecuencia,
-                        "Tiempo_Medio_sec": tiempo_medio_segundos,
-                        "Tiempo_Mediano_sec": tiempo_mediano_segundos
-                    })
-            if datos_cuellos:
-                df_cuellos = pd.DataFrame(datos_cuellos)
-                df_cuellos = df_cuellos.sort_values(by="Tiempo_Medio_sec", ascending=False).head(5).reset_index(drop=True)
+
+        with st.spinner("Calculando tiempos entre transiciones..."):
+            df_trans = st.session_state["df_clean"].sort_values(["Case ID", "timestamp"]).copy()
+            df_trans["next_act"] = df_trans.groupby("Case ID")["Activity"].shift(-1)
+            df_trans["dur_sec"] = df_trans.groupby("Case ID")["timestamp"].diff(-1).dt.total_seconds().abs()
+            df_trans = df_trans.dropna(subset=["next_act", "dur_sec"])
+            df_trans = df_trans[df_trans["dur_sec"] <= 900]  # Filtro fijo de pausas > 15 min
+
+            df_trans["Transición"] = df_trans["Activity"] + " ➔ " + df_trans["next_act"]
+
+            resumen = df_trans.groupby("Transición")["dur_sec"].agg(
+                Frecuencia="count",
+                Tiempo_Mediano_sec="median",
+                Q1=lambda x: x.quantile(0.25),
+                Q3=lambda x: x.quantile(0.75),
+                Tiempo_Medio_sec="mean"
+            ).reset_index()
+
+            resumen["RIC_sec"] = resumen["Q3"] - resumen["Q1"]
+            df_cuellos = resumen[resumen["Frecuencia"] >= min_freq].sort_values(
+                by="Tiempo_Mediano_sec", ascending=False
+            ).head(5).reset_index(drop=True)
+
+            if not df_cuellos.empty:
                 df_cuellos.index = df_cuellos.index + 1
-                
+
                 def formatear_tiempo(segundos):
                     m, s = divmod(int(segundos), 60)
                     h, m = divmod(m, 60)
                     if h > 0: return f"{h:02d}h {m:02d}m {s:02d}s"
                     elif m > 0: return f"{m:02d}m {s:02d}s"
                     else: return f"{s:02d}s"
-                
-                df_cuellos["Tiempo Medio"] = df_cuellos["Tiempo_Medio_sec"].apply(formatear_tiempo)
-                df_cuellos["Tiempo Mediano"] = df_cuellos["Tiempo_Mediano_sec"].apply(formatear_tiempo)
-                
-                leaderboard_display = df_cuellos[["Transición", "Tiempo Medio", "Tiempo Mediano", "Frecuencia"]]
-                
+
+                df_cuellos["Mediana"] = df_cuellos["Tiempo_Mediano_sec"].apply(formatear_tiempo)
+                df_cuellos["RIC"] = df_cuellos["RIC_sec"].apply(formatear_tiempo)
+                df_cuellos["Media"] = df_cuellos["Tiempo_Medio_sec"].apply(formatear_tiempo)
+
+                leaderboard_display = df_cuellos[["Transición", "Frecuencia", "Mediana", "RIC", "Media"]]
+
                 c1, c2 = st.columns([1.2, 1])
                 with c1:
                     st.dataframe(leaderboard_display, use_container_width=True)
                 with c2:
                     fig, ax = plt.subplots(figsize=(6, 3))
-                    top_5_chart = df_cuellos.iloc[::-1] 
-                    # El parámetro 'hue' evita los avisos de depreciación de paletas en Seaborn
-                    sns.barplot(data=top_5_chart, x="Tiempo_Medio_sec", y="Transición", hue="Transición", palette="Reds", legend=False, ax=ax)
-                    ax.set_xlabel("Tiempo Medio (Segundos)")
+                    top_5_chart = df_cuellos.iloc[::-1]
+                    sns.barplot(data=top_5_chart, x="Tiempo_Mediano_sec", y="Transición", hue="Transición", palette="Reds", legend=False, ax=ax)
+                    ax.set_xlabel("Tiempo Mediano (Segundos)")
                     ax.set_ylabel("")
-                    plt.tight_layout() # Para que no se corte el texto de las transiciones
+                    plt.tight_layout()
                     st.pyplot(fig)
             else:
-                st.info("No se han encontrado cuellos de botella con la frecuencia mínima seleccionada.", icon=":material/info:")
+                st.info("No se han encontrado transiciones con la frecuencia mínima seleccionada.", icon=":material/info:")
 
         st.divider()
 
-        # --- SUBMÓDULO 3.2: ANÁLISIS ESTADÍSTICO ---
+#SUBMÓDULO 3.2: ANÁLISIS ESTADÍSTICO
         st.subheader("2. Análisis Estadístico y Contraste de Hipótesis")
-        
+
         ejecutar_test = False
         col_agrupacion = st.session_state.get("col_agrupacion_generica")
-        
-        # Validación de estructura: ¿Eligió el usuario una columna en el Módulo 1?
+
+        # Unidad de agregación para garantizar independencia (estudiante si existe, si no sesión)
+        col_sujeto = "original_actor_id" if "original_actor_id" in df_stats.columns else "Case ID"
+        etiqueta_sujeto = "estudiantes" if col_sujeto == "original_actor_id" else "sesiones"
+
         if not col_agrupacion:
             st.error(
-                " **Estructura insuficiente para el contraste estadístico:** No has seleccionado ninguna columna de agrupación opcional en el Wizard del Módulo 1. "
-                "Si deseas aplicar pruebas de hipótesis (Mann-Whitney), regresa a la Pestaña 1 y mapea una variable categórica."
+                "**Estructura insuficiente para el contraste estadístico:** No has seleccionado ninguna columna de agrupación opcional en el Wizard del Módulo 1. "
+                "Si deseas aplicar pruebas de hipótesis, regresa a la Pestaña 1 y mapea una variable categórica."
             )
         else:
-            # En el Módulo 1 guardamos la variable opcional en la columna 'education' como comodín
             categorias_disp = sorted(df_stats["education"].dropna().unique().tolist())
-            
-            # Validación: ¿Tiene esa columna al menos 2 valores distintos para poder comparar?
+
             if len(categorias_disp) < 2:
                 st.error(
                     f"**Error de estructura en `{col_agrupacion}`:** Se han detectado menos de 2 categorías únicas ({categorias_disp}). "
-                    "El contraste de hipótesis requiere al menos dos grupos independientes para comparar."
+                    "El contraste de hipótesis requiere al menos dos grupos para comparar."
                 )
             else:
-                st.markdown(f"Comparando tiempos de permanencia (*Sojourn Times*) según la columna **`{col_agrupacion}`**:")
-                
+                st.markdown(
+                    f"Comparando medianas por **{etiqueta_sujeto}** del tiempo hasta el siguiente evento ($\le 15$ min) según **`{col_agrupacion}`**:"
+                )
+
                 col_sel1, col_sel2 = st.columns(2)
                 with col_sel1:
                     label_A = st.selectbox("Selecciona el Grupo A:", categorias_disp, index=0)
                 with col_sel2:
                     label_B = st.selectbox("Selecciona el Grupo B:", categorias_disp, index=1 if len(categorias_disp) > 1 else 0)
-                
+
                 if label_A == label_B:
                     st.warning("Debes seleccionar dos categorías diferentes para ejecutar el contraste.", icon=":material/warning:")
                 else:
-                    grupo_A = df_stats[df_stats['education'] == label_A]['Sojourn_Time_sec']
-                    grupo_B = df_stats[df_stats['education'] == label_B]['Sojourn_Time_sec']
+                    # Agregación por sujeto (1 mediana por estudiante/sesión y grupo)
+                    med_A = df_stats[df_stats["education"] == label_A].groupby(col_sujeto)["Sojourn_Time_sec"].median()
+                    med_B = df_stats[df_stats["education"] == label_B].groupby(col_sujeto)["Sojourn_Time_sec"].median()
+
+                    sujetos_comunes = med_A.index.intersection(med_B.index)
+                    es_pareado = len(sujetos_comunes) >= 10
+
+                    if es_pareado:
+                        grupo_A = med_A.loc[sujetos_comunes]
+                        grupo_B = med_B.loc[sujetos_comunes]
+                    else:
+                        grupo_A = med_A
+                        grupo_B = med_B
+
                     ejecutar_test = True
-        # --- MOTOR DE CÁLCULO SCIPY ---
+
+        # MOTOR DE CÁLCULO SCIPY 
         if ejecutar_test:
+            iqr_A = grupo_A.quantile(0.75) - grupo_A.quantile(0.25) if not grupo_A.empty else 0
+            iqr_B = grupo_B.quantile(0.75) - grupo_B.quantile(0.25) if not grupo_B.empty else 0
+
             col_st1, col_st2 = st.columns(2)
-            col_st1.metric(f"Mediana tiempo ({label_A})", f"{grupo_A.median():.2f} s" if not grupo_A.empty else "N/A", f"{len(grupo_A)} eventos válidos")
-            col_st2.metric(f"Mediana tiempo ({label_B})", f"{grupo_B.median():.2f} s" if not grupo_B.empty else "N/A", f"{len(grupo_B)} eventos válidos")
-            
+            col_st1.metric(
+                f"Mediana ({label_A})",
+                f"{grupo_A.median():.2f} s" if not grupo_A.empty else "N/A",
+                f"RIC: {iqr_A:.2f} s | {len(grupo_A)} {etiqueta_sujeto}"
+            )
+            col_st2.metric(
+                f"Mediana ({label_B})",
+                f"{grupo_B.median():.2f} s" if not grupo_B.empty else "N/A",
+                f"RIC: {iqr_B:.2f} s | {len(grupo_B)} {etiqueta_sujeto}"
+            )
+
             if len(grupo_A) > 10 and len(grupo_B) > 10:
                 with st.spinner("Calculando test estadísticos..."):
-                    stat_shapiro_A, p_shapiro_A = stats.shapiro(grupo_A.sample(min(len(grupo_A), 5000), random_state=42))
-                    stat_shapiro_B, p_shapiro_B = stats.shapiro(grupo_B.sample(min(len(grupo_B), 5000), random_state=42))
-                    
-                    is_normal = (p_shapiro_A > 0.05) and (p_shapiro_B > 0.05)
-                    
-                    if is_normal:
-                        test_name = "T-Student (Paramétrico)"
-                        stat_test, p_test = stats.ttest_ind(grupo_A, grupo_B, equal_var=False)
+                    if es_pareado:
+                        diferencias = grupo_B - grupo_A
+                        _, p_shapiro = stats.shapiro(diferencias.sample(min(len(diferencias), 5000), random_state=42))
+                        is_normal = p_shapiro > 0.05
+
+                        if is_normal:
+                            test_name = "T-Student Pareada (Paramétrico)"
+                            stat_test, p_test = stats.ttest_rel(grupo_A, grupo_B)
+                        else:
+                            test_name = "Wilcoxon de rangos con signo (No Paramétrico, Pareado)"
+                            stat_test, p_test = stats.wilcoxon(grupo_A, grupo_B, alternative="two-sided")
                     else:
-                        test_name = "Mann-Whitney U (No Paramétrico)"
-                        stat_test, p_test = stats.mannwhitneyu(grupo_A, grupo_B, alternative='two-sided')
-                    
+                        _, p_shapiro_A = stats.shapiro(grupo_A.sample(min(len(grupo_A), 5000), random_state=42))
+                        _, p_shapiro_B = stats.shapiro(grupo_B.sample(min(len(grupo_B), 5000), random_state=42))
+                        is_normal = (p_shapiro_A > 0.05) and (p_shapiro_B > 0.05)
+
+                        if is_normal:
+                            test_name = "T-Student de Welch (Paramétrico, Independiente)"
+                            stat_test, p_test = stats.ttest_ind(grupo_A, grupo_B, equal_var=False)
+                        else:
+                            test_name = "Mann-Whitney U (No Paramétrico, Independiente)"
+                            stat_test, p_test = stats.mannwhitneyu(grupo_A, grupo_B, alternative="two-sided")
+
+                    p_str = f"{p_test:.3e}" if p_test < 0.0001 else f"{p_test:.5f}"
+
+                    st.markdown(f"**Diseño detectado:** {'Muestras pareadas' if es_pareado else 'Muestras independientes'} (agregado por `{col_sujeto}`).")
                     st.markdown(f"**Verificación de Supuestos (Shapiro-Wilk):** Los datos **{'SÍ' if is_normal else 'NO'}** siguen una distribución normal.")
                     st.markdown(f"**Prueba Seleccionada:** {test_name}")
-                    st.markdown(f"**P-Valor resultante:** `{p_test:.5f}`")
-                    
-                    if p_test < 0.05:
-                        st.success(f"**Conclusión (α=0.05):** Se RECHAZA la Hipótesis Nula. Existen diferencias **estadísticamente significativas** en los tiempos de permanencia entre '{label_A}' y '{label_B}'.", icon=":material/science:")
-                    else:
-                        st.info(f"**Conclusión (α=0.05):** Se MANTIENE la Hipótesis Nula. **No** hay diferencias estadísticas significativas en los tiempos de permanencia entre '{label_A}' y '{label_B}'.", icon=":material/science:")
-            else:
-                st.error(f"**Muestra insuficiente:** Se requieren más de 10 eventos válidos en cada grupo para garantizar validez estadística (Grupo A: {len(grupo_A)}, Grupo B: {len(grupo_B)}).", icon=":material/warning:")
+                    st.markdown(f"**Estadístico:** `{stat_test:.2f}` | **P-Valor resultante:** `{p_str}`")
 
-# =========================================================
-# MÓDULO 4: VISUALIZACIONES GRÁFICAS (UNIVERSAL)
-# =========================================================
+                    if p_test < 0.05:
+                        st.success(
+                            f"**Conclusión (α=0.05):** Se RECHAZA la Hipótesis Nula. Existen diferencias **estadísticamente significativas** en los tiempos entre eventos entre '{label_A}' y '{label_B}'.",
+                            icon=":material/science:"
+                        )
+                    else:
+                        st.info(
+                            f"**Conclusión (α=0.05):** Se MANTIENE la Hipótesis Nula. **No** hay diferencias estadísticas significativas en los tiempos entre eventos entre '{label_A}' y '{label_B}'.",
+                            icon=":material/science:"
+                        )
+            else:
+                st.error(
+                    f"**Muestra insuficiente:** Se requieren más de 10 {etiqueta_sujeto} válidos en cada grupo (Grupo A: {len(grupo_A)}, Grupo B: {len(grupo_B)}).",
+                    icon=":material/warning:"
+                )
+
+# MÓDULO 4: VISUALIZACIONES GRÁFICAS
+
 with tab4:
     st.header(
         "Módulo 4: Visualizaciones Gráficas",
@@ -565,7 +613,7 @@ with tab4:
              "- **Gráficos Comparativos:** Requieren haber mapeado una **Columna de agrupación opcional** en el Wizard del Módulo 1 con al menos 2 categorías."
     )
 
-    # --- BLINDAJE SI EL MÓDULO ESTÁ APAGADO O SIN DATOS ---
+    #  BLINDAJE SI EL MÓDULO ESTÁ APAGADO O SIN DATOS 
     if not activar_mod4:
         st.warning("El Módulo 4 está desactivado. Puedes encenderlo desde la barra lateral.", icon=":material/pause_circle:")
     elif "df_clean" not in st.session_state:
@@ -577,7 +625,7 @@ with tab4:
         df_vis['Sojourn_Time_sec'] = df_vis.groupby('Case ID')['timestamp'].diff(-1).dt.total_seconds().abs()
         df_vis_time = df_vis[df_vis['Sojourn_Time_sec'] < 900].copy()
 
-        # --- PUNTO 10: SELECTOR DE GRÁFICAS ---
+        # SELECTOR DE GRÁFICAS 
         opciones_graficas = [
             "Top 10 Actividades más Frecuentes",
             "Boxplot: Tiempos de Permanencia",
@@ -594,7 +642,7 @@ with tab4:
         )
         st.divider()
 
-        # --- PUNTO 9: FUNCIONES AUXILIARES PARA DESCARGA (PNG, SVG, CSV) ---
+        #FUNCIONES AUXILIARES PARA DESCARGA (PNG, SVG, CSV)
         import io
 
         def get_image_bytes(fig, fmt="png"):
@@ -669,7 +717,7 @@ with tab4:
                 st.error("No se han encontrado actividades válidas para graficar.", icon=":material/close:")
             st.divider()
 
-        # --- PREPARACIÓN DE VARIABLE DE AGRUPACIÓN PARA EL RESTO DE GRÁFICOS ---
+        #PREPARACIÓN DE VARIABLE DE AGRUPACIÓN PARA EL RESTO DE GRÁFICOS
         col_agrupacion = st.session_state.get("col_agrupacion_generica")
         categorias_validas = df_vis['education'].dropna().unique() if col_agrupacion else []
         tiene_agrupacion_valida = (col_agrupacion is not None) and (len(categorias_validas) >= 2)
@@ -699,7 +747,7 @@ with tab4:
                 if mostrar_box or mostrar_count:
                     col_v1, col_v2 = st.columns(2)
 
-                    # --- GRÁFICA 2: BOXPLOT DE TIEMPOS ---
+                    
                     if mostrar_box:
                         with col_v1:
                             st.subheader(f"2. Tiempos de Permanencia por {col_agrupacion}")
@@ -750,7 +798,7 @@ with tab4:
                             else:
                                 st.error("Datos insuficientes para calcular tiempos de permanencia.", icon=":material/close:")
 
-                    # --- GRÁFICA 3: COUNTPLOT DE VOLUMEN ---
+                    #  COUNTPLOT DE VOLUMEN
                     if mostrar_count:
                         with col_v2:
                             st.subheader(f"3. Volumen de Eventos por {col_agrupacion}")
@@ -789,7 +837,7 @@ with tab4:
                     if mostrar_pie:
                         st.divider()
 
-                # --- GRÁFICA 4: PIE CHART DE PROPORCIÓN ---
+                # PIE CHART DE PROPORCIÓN 
                 if mostrar_pie:
                     st.subheader(f"4. Proporción de Interacciones por {col_agrupacion}")
                     st.write("Reparto porcentual de eventos en el registro.")
